@@ -7,11 +7,13 @@ changing one caption renders a few seconds.
 """
 import hashlib
 import json
+import multiprocessing
 import os
 import pathlib
 import shutil
+from concurrent.futures import ProcessPoolExecutor
 
-from . import caption, edl, ff, jobs, shots, sound
+from . import caption, edl, ff, jobs, maps, shots, sound
 from .project import Project, TfError, read_tsv, write_text, write_tsv
 
 VERSION = "2"  # part of every cache key: raise it when the same edit list gives another picture
@@ -132,7 +134,7 @@ def graph(p: dict, rows: list[dict], caps: list[dict], fps: int, film: tuple[int
         # read inside the graph: as an input it would wait in a queue and lose its first frames
         g += (f";movie=filename={c['file']},trim=start_frame={max(0, at - c['at'])},"
               f"setpts=PTS-STARTPTS+{max(0, c['at'] - at)}/{fps}/TB,scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[c{k}];"
-              f"[{end}][c{k}]overlay={caption.place(film)}:eof_action=pass[o{k}]")
+              f"[{end}][c{k}]overlay={c.get('place') or caption.place(film)}:eof_action=pass[o{k}]")
         end = f"o{k}"
     last, fades = pieces(rows)[-1], ""
     if at == 0:
@@ -180,8 +182,16 @@ def run(pr: Project, final: bool, only: str = "", size: str = "", music: str = "
         raise TfError(f"the render needs about {need:.0f} GB, {free:.0f} GB are free")
     workers = workers or max(1, min(3 if final else 4, jobs.CORES // 2))
 
+    trip = maps.Trip(pr) if any(r["kind"] == "map" or r["fx"]["map"] for r in rows[first:last + 1]) else None
+    known = key(maps.VERSION, [(s["place"], s["name"], s["at"]) for s in trip.stops], trip.pts.tolist(), sorted(trip.roads),
+                trip.bold) if trip else ""
+    pool = ProcessPoolExecutor(workers, multiprocessing.get_context("spawn")) if trip else None  # starts with the first map
+
     # 1. the clips
     for r in rows:
+        if r["kind"] == "map":
+            r["file"], r["wav"] = cache / f"shot-{key('map', known, film, fps, final, r['clip'], r['frames'])}.mp4", None
+            continue
         photo = r["kind"] == "photo"
         r["src"] = pr.jpg(r["clip"]) if photo else pr.file(r["clip"]) if final else pr.mp4(r["clip"])
         r["more"] = [pr.jpg(x) for x in r["fx"]["collage"]]
@@ -194,7 +204,9 @@ def run(pr: Project, final: bool, only: str = "", size: str = "", music: str = "
 
     def shot(r: dict) -> None:
         def draw(tmp: pathlib.Path) -> None:
-            if r["more"]:
+            if r["kind"] == "map":
+                pool.submit(maps.work, str(pr.root), known, "shot", r["clip"][4:].strip(), r["frames"], fps, film, tmp, not final).result()
+            elif r["more"]:
                 shots.collage([r["src"], *r["more"]], r["fx"], r["frames"], fps, film, tmp, not final)
             elif r["kind"] == "photo":
                 shots.photo(r["src"], r["clip"], r["fx"], r["frames"], fps, film, tmp, not final)
@@ -225,6 +237,21 @@ def run(pr: Project, final: bool, only: str = "", size: str = "", music: str = "
     stop(jobs.each("captions", caps, workers, lambda c: made(
         cache / c["file"], lambda tmp: caption.render(tmp, c["title"], c["sub"], film, c["frames"], fps, bold, regular))),
         [c["title"] for c in caps])
+
+    cards = []
+    for i, r in enumerate(rows):
+        if r["fx"]["map"]:
+            a = r["at"] + r["cross"]
+            n = min(round(edl.CARD_S * fps), r["at"] + r["frames"] - (rows[i + 1]["cross"] if i + 1 < len(rows) else 0) - a)
+            if a < f1 and a + n > f0:
+                cards.append({"at": a, "frames": n, "spec": r["fx"]["map"], "place": maps.place(film),
+                              "file": f"card-{key(known, film, fps, r['fx']['map'], n)}.mov"})
+    if cards:
+        stop(jobs.each("small maps", cards, workers, lambda c: made(
+            cache / c["file"], lambda tmp: pool.submit(maps.work, str(pr.root), known, "card", c["spec"], c["frames"], fps, film, tmp).result())), [f"map={c['spec']}" for c in cards])
+    caps += cards
+    if pool:
+        pool.shutdown()
 
     # 3. the pieces
     enc = ["-c:v", "libx264", "-preset", "medium" if final else "veryfast", "-crf", "18" if final else "26", "-pix_fmt", "yuv420p",

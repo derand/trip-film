@@ -7,6 +7,8 @@
   tf.py exclude <project> <pattern>...     files nobody may look at; --list shows them, --remove takes one back
   tf.py prep <project>                     JPGs, small video copies, calm spans, contact sheets
   tf.py look <project>                     the shot log: which contact sheet is next, what is wrong or missing in the log
+  tf.py places <project>                   stops of the trip, to be named for the maps; --again finds them anew
+  tf.py roads <project> [--yes]            real roads for the maps; says what it would send, --yes after the user agreed
   tf.py horizon <project> <photo> [<points>]  a panorama with a ruler, or made level along these points of its horizon
   tf.py check <project>                    errors and remarks about the edit list, chapters and their lengths
   tf.py transitions                        names for the transition column of the edit list
@@ -57,6 +59,13 @@ def parser() -> argparse.ArgumentParser:
 
     for name, about in (("look", "the shot log"), ("check", "check the edit list"), ("tidy", "delete rendered parts")):
         sub.add_parser(name, help=about).add_argument("project")
+    c = sub.add_parser("places", help="the stops of the trip")
+    c.add_argument("project")
+    c.add_argument("--again", action="store_true", help="forget places.tsv and find the places anew")
+    c = sub.add_parser("roads", help="roads and route for the maps")
+    c.add_argument("project")
+    c.add_argument("--yes", action="store_true", help="the user agreed to ask the OpenStreetMap server")
+    c.add_argument("--file", default="", help="an answer of the server saved before; nothing is sent")
     c = sub.add_parser("horizon", help="make the horizon of a panorama level")
     c.add_argument("project")
     c.add_argument("photo", help="as in shots.tsv")
@@ -130,6 +139,14 @@ def main() -> int:
             s = look.run(pr)
             print(look.text(pr, s))
             return 1 if s["wrong"] else 0
+        if a.cmd == "places":
+            from tflib import geo
+            print(geo.text(pr, geo.find(pr, a.again)))
+            return 0
+        if a.cmd == "roads":
+            from tflib import geo
+            print(geo.roads(pr, a.yes, a.file))
+            return 0
         if a.cmd == "horizon":
             from tflib import level
             print(level.run(pr, a.photo, a.points))

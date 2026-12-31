@@ -22,7 +22,7 @@ video editing or the terminal.
 | Contact sheets, on which the agent looks at everything | works |
 | Edit list, drafts, the final film: moves over photos, level horizons in panoramas, collages, transitions, captions, colour, music under the original sound | works |
 | Automatic check of the result: lost frames, black or frozen picture, silence, loudness | works |
-| Animated maps of the route, for any region | next |
+| Animated maps: flights, the route along real roads, a small map in the corner | works; tried on one island country so far |
 | Help with finding and fitting music | planned |
 | `SKILL.md`, the instructions for agents | planned |
 | Voice-over | later |
@@ -34,13 +34,15 @@ macOS and Linux. Windows is not supported yet.
 - Photos and videos are only read, never changed. Everything new goes into a separate project folder.
 - All processing happens on your computer. The agent does look at small copies of your pictures, so these go to
   the company whose model it uses.
+- Real roads on the maps come from an OpenStreetMap server. The agent asks you first; only the corners of the region are
+  sent, rounded to about 10 km. Without roads the route is drawn in straight lines.
 - Files you exclude are never opened by any step, and so never shown to the agent.
 - Location and other private tags are not copied into the film.
 
 ## Trying it now
 
-For the curious; you need Docker. The build downloads a base image and packages, after that everything runs without
-network.
+For the curious; you need Docker. The build downloads a base image and packages, after that only `tf roads --yes` (real
+roads for the maps) uses the network.
 
     docker build -t trip-film skills/trip-film/docker
     alias tf="$PWD/skills/trip-film/docker/tf.sh"

@@ -1,7 +1,9 @@
 """The edit list: edl.tsv in the project, one row per shot in film order, tab-separated, with a header line.
 
-  clip        file, as in shots.tsv
-  start, end  seconds in the clip; for a photo 0 and the seconds on screen
+  clip        file, as in shots.tsv; or a map of places.tsv: map:all (the whole trip), map:2-7 (this part of it),
+              map:3 (a flight from the place before to place 3)
+  start, end  seconds in the clip; for a photo or a map 0 and the seconds on screen (a map: 5 to 10,
+              a flight to another region 9 or more)
   chapter     name of the chapter; a new name starts a new chapter
   note        anything, for people
   sound       the clip's own sound, 0..1; empty: quiet under the music
@@ -14,6 +16,7 @@
               zoom=0.3,0.6,1.5      photo: move towards a point (0..1 of width and height), at most this much larger
               horizon=0.1,0.52|0.9,0.58   panorama: points on the horizon (0..1 of width and height), which becomes
                                     straight and level; find and try them with 'tf.py horizon'
+              map=3                 a small map in the corner: the way to place 3, for the first shot there (6 s or longer)
               collage=b.jpg|c.jpg   photo: one or two more photos (as in shots.tsv) on the same screen
               split=0.6             collage of two: share of the first photo
               at=0.4,0.3,1.2        collage: what the first photo is cropped around, and how much closer
@@ -22,11 +25,11 @@ import functools
 import pathlib
 import re
 
-from . import caption, ff, level
+from . import caption, ff, geo, level, maps
 from .project import Project, TfError, read_tsv
 
 COLS = ["clip", "start", "end", "chapter", "note", "sound", "transition", "caption", "fx"]
-CROSS_S, BLACK_S, CAPTION_S = 1.0, 1.6, 5.0
+CROSS_S, BLACK_S, CAPTION_S, CARD_S, CARD_LEAST_S = 1.0, 1.6, 5.0, 7.0, 4.0
 EXPR = pathlib.Path(__file__).resolve().parents[2] / "assets/xfade-easing"
 GL, EASE = "transitions-yuv420p.txt", "easings.txt"
 
@@ -78,7 +81,7 @@ def xfade(name: str, seconds: float) -> str:
 
 
 def effects(text: str) -> dict:
-    out = {"turn": "", "speed": 1.0, "zoom": None, "collage": [], "split": 0.5, "at": None, "horizon": []}
+    out = {"turn": "", "speed": 1.0, "zoom": None, "collage": [], "split": 0.5, "at": None, "horizon": [], "map": ""}
 
     def point(v: str, third: float) -> tuple[float, float, float]:
         p = [float(x) for x in v.split(",")]
@@ -97,6 +100,8 @@ def effects(text: str) -> dict:
                 out["zoom"] = point(val, 1.5)
             elif key == "horizon":
                 out["horizon"] = level.points(val)
+            elif key == "map" and val:
+                out["map"] = val
             elif key == "at":
                 out["at"] = point(val, 1.0)
             elif key == "split" and 0.2 <= float(val) <= 0.8:
@@ -127,7 +132,21 @@ def one_row(pr: Project, n: int, raw: dict, media: dict, first: bool) -> tuple[d
         return None, [str(e)]
     if r["sound"] is not None and not 0 <= r["sound"] <= 1:
         bad.append("sound must be between 0 and 1")
-    for k, f in enumerate([r["clip"], *r["fx"]["collage"]]):
+    drawn = r["clip"].startswith("map:")
+    for spec in filter(None, (r["clip"][4:].strip() if drawn else "", r["fx"]["map"])):
+        try:
+            stops = geo.places(pr)
+            maps.choose([s["place"] for s in stops], spec)
+            if gone := caption.missing("".join(s["name"] for s in stops), pr.conf.get("font") or caption.BOLD):
+                bad.append(f"the caption font has no '{gone}' of the names in places.tsv; choose another one: tf.py set <project> font=<file>")
+        except (ValueError, TfError) as e:
+            bad.append(f"map: {e}")
+    if drawn:
+        if r["clip"] == "map:" or any(v for k, v in r["fx"].items() if k not in ("speed", "split")) or r["fx"]["speed"] != 1:
+            bad.append("a map row is map:all, map:3 or map:2-5 and takes no fx")
+        if r["end"] - r["start"] < 4:
+            bad.append("a map needs at least 4 s")
+    for k, f in enumerate([] if drawn else [r["clip"], *r["fx"]["collage"]]):
         m = media.get(f)
         if pr.excluded(f):
             bad.append(f"'{f}' is excluded")
@@ -139,10 +158,12 @@ def one_row(pr: Project, n: int, raw: dict, media: dict, first: bool) -> tuple[d
             bad.append(f"'{f}' in the collage is not a photo")
     if bad:
         return None, bad
-    m, fx = media[r["clip"]], r["fx"]
+    m, fx = {"kind": "map", "seconds": 0} if drawn else media[r["clip"]], r["fx"]
     r["kind"], a, z, long = m["kind"], r["start"], r["end"], float(m["seconds"])
     if a < 0 or z <= a:
         bad.append(f"end ({z:g}) must be after start ({a:g})")
+    elif drawn:
+        r["start"], r["end"] = 0.0, z - a
     elif r["kind"] == "photo":
         r["start"], r["end"] = 0.0, z - a
         if fx["turn"] or fx["speed"] != 1:
@@ -186,7 +207,7 @@ def load(pr: Project) -> tuple[list[dict], list[str], list[str]]:
             continue
         rows.append(r)
         overlap = lambda x, y: min(r["end"], y) - max(r["start"], x)  # noqa: B023
-        for f in [r["clip"], *r["fx"]["collage"]]:
+        for f in [] if r["kind"] == "map" else [r["clip"], *r["fx"]["collage"]]:
             for a, z, q in used.get(f, []):
                 if r["kind"] == "photo" or overlap(a, z) > 0.5:
                     remarks.append(f"row {n}: {f} is also in row {q}")
@@ -202,6 +223,8 @@ def load(pr: Project) -> tuple[list[dict], list[str], list[str]]:
         need = r["cross"] + (after["cross"] if after else 0)
         if r["frames"] < need + 2:
             bad.append(f"row {r['row']} ({r['clip']}): {r['frames'] / fps:.1f} s is too short for its transitions ({need / fps:.1f} s)")
+        if r["fx"]["map"] and r["frames"] - need < CARD_LEAST_S * fps:
+            bad.append(f"row {r['row']} ({r['clip']}): too short for its small map, it needs {(need / fps) + CARD_LEAST_S:.1f} s")
         r["at"] = at - r["cross"]  # when the row starts in the film, in frames
         at = r["at"] + r["frames"]
     return rows, bad, remarks

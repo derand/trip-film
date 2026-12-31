@@ -1,0 +1,197 @@
+"""Places, roads, route and maps, on made-up trips. Nothing here uses the network."""
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from test_prep import jpg, tf  # noqa: E402  (sets the path to the skill too)
+from tflib import edl, ff, geo, maps  # noqa: E402
+from tflib.project import Project, read_tsv, write_tsv  # noqa: E402
+from tflib.scan import COLS  # noqa: E402
+
+# time, lat, lon: a town, a flight, an island with three stops, one position left over from the town before
+TRIP = [("2021-06-01T08:00:00", 50.00, 20.00), ("2021-06-01T08:10:00", 50.001, 20.001), ("2021-06-01T20:00:00", 35.30, 25.10),
+        ("2021-06-02T09:00:00", 35.301, 25.101), ("2021-06-02T09:30:00", 50.00, 20.00), ("2021-06-02T10:00:00", 35.30, 25.10),
+        ("2021-06-02T12:00:00", 35.20, 25.70), ("2021-06-03T12:00:00", 35.00, 25.75)]
+
+
+def project(root: pathlib.Path, trip) -> Project:
+    (root / "media").mkdir(parents=True)
+    pr = Project.create(str(root / "media"), str(root / "film"), "Test", "en", 0)
+    pr.conf["fps"] = 25
+    pr.save()
+    write_tsv(pr.table, COLS, [{"file": f"{i}.jpg", "kind": "photo", "date": t, "lat": la, "lon": lo, "state": "ok", "seconds": 0,
+                                "width": 40, "height": 30} for i, (t, la, lo) in enumerate(trip)])
+    return pr
+
+
+def osm(*ways) -> bytes:
+    return json.dumps({"elements": [{"type": "way", "tags": {"highway": k}, "geometry": [{"lat": a, "lon": o} for a, o in w]}
+                                    for k, w in ways]}).encode()
+
+
+# from the first island stop to the second by a detour in the north; a lone piece of road near the third
+ROADS = osm(("primary", [(35.30, 25.10), (35.40, 25.10), (35.40, 25.40)]), ("primary_link", [(35.40, 25.40), (35.40, 25.70)]),
+            ("secondary", [(35.40, 25.70), (35.20, 25.70)]), ("primary", [(35.0, 25.75), (35.001, 25.75)]), ("footway", [(35.3, 25.1), (35.2, 25.7)]))
+
+
+class Places(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.pr = project(pathlib.Path(self.tmp.name).resolve(), TRIP)
+
+    def test_stops(self):
+        rows = geo.find(self.pr)
+        self.assertEqual([r["files"] for r in rows], ["2", "3", "1", "1"])  # the lone wrong position is gone
+        self.assertIn("a flight?", geo.text(self.pr, rows))
+        rows[1]["name"] = "Island"
+        write_tsv(self.pr.root / "places.tsv", geo.COLS, rows)
+        self.assertEqual(geo.find(self.pr)[1]["name"], "Island")  # names stay
+
+    def test_nothing_is_sent_without_consent(self):
+        geo.find(self.pr)
+        old, geo.fetch = geo.fetch, lambda q: self.fail("asked the server")
+        try:
+            said = geo.roads(self.pr)
+            self.assertIn("ask the user", said)
+            self.assertEqual([p.name for p in self.pr.root.glob("map/*")], [])
+        finally:
+            geo.fetch = old
+
+    def test_what_is_sent(self):
+        geo.find(self.pr)
+        (b,) = geo.regions(self.pr)  # the town is a single place: no roads needed there
+        q = geo.query(b)
+        self.assertLessEqual(b[0], 34.95)
+        for exact in ("35.301", "25.101", "50.0", "jpg", "2021"):
+            self.assertNotIn(exact, q)
+        self.assertIn('way[highway~"^(motorway|', q)
+        self.assertIn(",179.0,-16.0,180.0);", geo.query((-19, 179.0, -16, 181.0)))
+        self.assertIn(",-180.0,-16.0,-179.0);", geo.query((-19, 179.0, -16, 181.0)))
+
+    def test_route(self):
+        geo.find(self.pr)
+        saved = pathlib.Path(self.tmp.name, "osm.json")
+        saved.write_bytes(ROADS)
+        self.assertIn("1 by air", geo.roads(self.pr, file=str(saved)))
+        r = geo.route(self.pr)
+        self.assertEqual([k for _, _, k in r["legs"]], ["line", "air", "road", "line"])
+        a, b = r["pins"][2], r["pins"][3]
+        self.assertGreater(max(p[1] for p in r["points"][a:b + 1]), 35.39)  # by the road, not over the footway
+        self.assertAlmostEqual(r["km"], 11 + 54.5 + 22 + 22.7, delta=1)
+        rows = read_tsv(self.pr.root / "places.tsv")
+        rows[0]["hide"] = "yes"
+        write_tsv(self.pr.root / "places.tsv", geo.COLS, rows)
+        r = geo.route(self.pr)
+        self.assertNotIn(1, r["pins"])
+        self.assertLess(max(p[1] for p in r["points"]), 36)  # a hidden home is nowhere in the route
+
+    def test_places_by_hand(self):
+        write_tsv(self.pr.root / "places.tsv", geo.COLS, [{"place": 1, "name": "A", "lat": -17, "lon": 178},
+                                                         {"place": 2, "name": "B", "lat": -18, "lon": -179}])
+        t = maps.Trip(self.pr)
+        self.assertLess(np.ptp(t.pts[:, 0]), np.radians(4))  # the short way over the date line
+
+
+class Drawing(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.pr = project(pathlib.Path(cls.tmp.name).resolve(), TRIP)
+        rows = geo.find(cls.pr)
+        for r, n in zip(rows, "ABCD"):
+            r["name"] = n
+        write_tsv(cls.pr.root / "places.tsv", geo.COLS, rows)
+        cls.trip = maps.Trip(cls.pr)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_choose(self):
+        self.assertEqual(maps.choose([1, 2, 5], "5"), (2, 5, True))
+        self.assertEqual(maps.choose([1, 2, 5], "1"), (1, 1, True))
+        self.assertEqual(maps.choose([1, 2, 5], "all"), (1, 5, False))
+        for bad in ("3", "5-1", "x", "1-"):
+            with self.assertRaises(ValueError, msg=bad):
+                maps.choose([1, 2, 5], bad)
+
+    def test_ring_is_cut_at_the_picture(self):
+        p = maps.clip_ring(np.array([[-100, -100], [300, -100], [300, 50], [-100, 50]], float), 200, 100)
+        self.assertEqual((p.min(0).tolist(), p.max(0).tolist()), ([0, 0], [200, 50]))
+
+    def test_land_and_sea(self):
+        pic = maps.Picture(self.trip, (320, 180), 0.17)
+        x, y = maps.merc(25.0, 35.2)
+        im = np.asarray(pic.ground((float(x), float(y), 0.06)))
+        self.assertEqual(tuple(im[180, 320]), maps.LAND)  # Crete
+        self.assertEqual(tuple(im[5, 320]), maps.SEA)
+        for lon in (179.5, -180.5):  # Fiji from both sides of the date line
+            x, y = maps.merc(lon, -17)
+            im = np.asarray(pic.ground((float(x), float(y), 0.1)))
+            self.assertGreater((im == maps.LAND).all(-1).mean(), 0.02)
+
+    def test_landing_shows_the_whole_island_first(self):
+        views, old = [], maps.Picture.ground
+        maps.Picture.ground = lambda pic, v: views.append(v) or old(pic, v)
+        try:
+            list(maps.frames(self.trip, "2", 100, 10, (320, 180), 0.17))
+        finally:
+            maps.Picture.ground = old
+        west, east = maps.merc(23.55, 35)[0], maps.merc(26.3, 35)[0]  # Crete is much wider than the stops on it
+        half = lambda v: v[2] * 320 / 180 / 2
+        seen = [v[0] - half(v) < west and v[0] + half(v) > east for v in views]
+        still = [a == b for a, b in zip(views, views[1:])]
+        self.assertTrue(any(s and k for s, k in zip(seen, still)))  # the camera rests over the island
+        self.assertFalse(seen[-1])
+        np.testing.assert_allclose(views[-1][:2], self.trip.at(2), atol=1e-6)
+        zoom = np.log([v[2] for v in views])
+        self.assertLess(np.abs(np.diff(zoom, 2)).max(), 0.12)  # no jerk
+
+    def test_frames(self):
+        for spec in ("1", "2", "3", "all", "2-4"):
+            ims = [np.asarray(i) for i in maps.frames(self.trip, spec, 30, 10, (320, 180), 0.17)]
+            self.assertEqual((len(ims), ims[0].shape), (30, (180, 320, 3)))
+            self.assertGreater(abs(ims[0].astype(int) - ims[-1]).mean(), 0.3, spec)
+            self.assertTrue(((ims[-1][..., 0] > 200) & (ims[-1][..., 2] < 90)).any(), spec)  # a pin or the route
+
+
+class InTheFilm(unittest.TestCase):
+    @staticmethod
+    def picture(film, second):
+        raw = subprocess.run([ff.tool("ffmpeg"), "-v", "error", "-ss", str(second), "-i", str(film), "-frames:v", "1", "-f", "rawvideo",
+                              "-pix_fmt", "gray", "-"], capture_output=True, check=True).stdout
+        return np.frombuffer(raw, np.uint8).reshape(360, 640).astype(float)
+
+    def test_map_row_and_small_map(self):
+        with tempfile.TemporaryDirectory() as t:
+            m, root = pathlib.Path(t).resolve() / "m", pathlib.Path(t).resolve() / "p"
+            jpg(m / "a.jpg", (1600, 900), "2021:06:01 10:00:00", color=(40, 90, 40))
+            jpg(m / "b.jpg", (1600, 900), "2021:06:01 11:00:00", color=(40, 90, 40))
+            tf("init", m, root)
+            tf("prep", root)
+            write_tsv(root / "places.tsv", geo.COLS, [{"place": 1, "name": "A", "lat": 35.3, "lon": 25.1},
+                                                     {"place": 2, "name": "B", "lat": 35.2, "lon": 25.7}])
+            e = root / "edl.tsv"
+            head = "\t".join(edl.COLS) + "\n"
+            e.write_text(head + "map:all\t0\t5\tOne" + "\t" * 5 + "\na.jpg\t0\t7" + "\t" * 6 + "map=2\n", encoding="utf-8")
+            tf("render", root, "--size", "640x360")
+            film = root / "drafts/draft-01.mp4"
+            self.assertEqual(ff.frames(film), 150 + 210 - 30)
+            p = self.picture(film, 7.5)
+            self.assertGreater(p[40:100, 480:600].mean() - p[200:300, 40:160].mean(), 25)  # the card lies on the dark picture
+            for bad, why in (("map:3\t0\t5", "no visible place 3"), ("map:\t0\t5", "map row is"), ("map:all\t0\t2", "at least 4 s")):
+                e.write_text(head + bad + "\t" * 6 + "\n", encoding="utf-8")
+                self.assertIn(why, " ".join(edl.load(Project.open(str(root)))[1]))
+            e.write_text(head + "a.jpg\t0\t3" + "\t" * 6 + "map=2\n", encoding="utf-8")
+            self.assertIn("too short for its small map", " ".join(edl.load(Project.open(str(root)))[1]))
+
+
+if __name__ == "__main__":
+    unittest.main()

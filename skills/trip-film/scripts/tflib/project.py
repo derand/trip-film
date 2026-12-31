@@ -172,4 +172,7 @@ class Project:
             for f in ("shots.tsv", "calm.tsv", "motion.tsv", ".calm-done"):
                 (self.root / f).unlink(missing_ok=True)
             print("the contact sheets are made again without these files; drafts rendered before may still show them")
+        (self.root / "map/route.json").unlink(missing_ok=True)
+        if (self.root / "places.tsv").is_file():
+            print("places.tsv may still have a place that came from these files: hide or delete such rows")
         self.table.unlink(missing_ok=True)  # the next scan writes it again

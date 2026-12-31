@@ -79,11 +79,11 @@ def caption_times(rows: list[dict], fps: int) -> tuple[list[dict], list[str]]:
     and, when it is long enough, before its own shot ends."""
     out, skipped = [], []
     for i, r in enumerate(rows):
-        if not r["title"]:
+        if not r["title"] or r["clip"] == "stats":  # there it is the headline
             continue
         a = r["at"] + r["cross"] + round(0.2 * fps) if i else fps
         z = next((x["at"] + (0 if x["transition"] == "fadeblack" else x["cross"]) for x in rows[i + 1:]
-                  if x["title"] or x["transition"] == "fadeblack"), edl.length(rows) - round(FADE_OUT * fps))
+                  if (x["title"] and x["clip"] != "stats") or x["transition"] == "fadeblack"), edl.length(rows) - round(FADE_OUT * fps))
         own = r["at"] + r["frames"] - (rows[i + 1]["cross"] if i + 1 < len(rows) else 0) - a
         n = min(round(edl.CAPTION_S * fps), z - round(0.3 * fps) - a)
         if own >= 3 * fps:  # leaves together with its shot when there is time to read it
@@ -190,7 +190,8 @@ def run(pr: Project, final: bool, only: str = "", size: str = "", music: str = "
     # 1. the clips
     for r in rows:
         if r["kind"] == "map":
-            r["file"], r["wav"] = cache / f"shot-{key('map', known, film, fps, final, r['clip'], r['frames'])}.mp4", None
+            r["said"] = (maps.numbers(pr), r["title"], r["sub"]) if r["clip"] == "stats" else r["clip"][4:].strip()
+            r["file"], r["wav"] = cache / f"shot-{key('map', known, film, fps, final, r['said'], r['frames'])}.mp4", None
             continue
         photo = r["kind"] == "photo"
         r["src"] = pr.jpg(r["clip"]) if photo else pr.file(r["clip"]) if final else pr.mp4(r["clip"])
@@ -205,7 +206,8 @@ def run(pr: Project, final: bool, only: str = "", size: str = "", music: str = "
     def shot(r: dict) -> None:
         def draw(tmp: pathlib.Path) -> None:
             if r["kind"] == "map":
-                pool.submit(maps.work, str(pr.root), known, "shot", r["clip"][4:].strip(), r["frames"], fps, film, tmp, not final).result()
+                what = ("stats", *r["said"]) if r["clip"] == "stats" else ("shot", r["said"])
+                pool.submit(maps.work, str(pr.root), known, *what, r["frames"], fps, film, tmp, not final).result()
             elif r["more"]:
                 shots.collage([r["src"], *r["more"]], r["fx"], r["frames"], fps, film, tmp, not final)
             elif r["kind"] == "photo":

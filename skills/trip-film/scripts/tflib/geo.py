@@ -31,7 +31,7 @@ COST = {"motorway": 1.0, "trunk": 1.0, "primary": 1.0, "secondary": 1.05, "terti
         "residential": 1.35, "living_street": 1.5}
 CLASSES = list(COST)
 # area of the region in thousands of km² -> how many classes: about 10 to 40 MB on the way whatever the size
-DETAIL = [(1.5, 8), (30, 6), (120, 4), (500, 3), (1500, 2)]
+DETAIL = [(1.5, 8), (12, 6), (45, 5), (120, 4), (500, 3), (1500, 2)]
 FAR = 250.0  # km: a longer way between regions is a flight
 MOST_MB = 150
 
@@ -126,19 +126,22 @@ def places(pr: Project) -> list[dict]:
     return out
 
 
-def regions(pr: Project) -> list[tuple[float, float, float, float]]:
-    """Corners to ask roads for, rounded outwards so that they say little."""
-    pts = [r["at"] for r in places(pr)]
-    out = []
+def regions(pr: Project) -> list[dict]:
+    """Where roads are wanted: 'stops', the corners of the places, and 'ask', what a picture around them shows, rounded
+    outwards so that it says little; 'file' is the answer kept from before, when it holds all the stops."""
+    pts, out = [r["at"] for r in places(pr)], []
+    kept = [(tuple(float(x) for x in p.name[:-8].split("_")[1:]), p) for p in sorted((pr.root / "map").glob("roads_*.json.gz"))]
     for g in groups(pts):
-        if len(g) < 2:  # nothing to drive between
-            continue
         s, w, n, e = box([pts[i] for i in g])
-        if km((s, w), (n, e)) < 3:
+        if len(g) < 2 or km((s, w), (n, e)) < 3:  # nothing to drive between
             continue
-        pad = 0.05 + 0.08 * max(n - s, (e - w) * math.cos(math.radians((s + n) / 2)))
-        out.append((max(-85.0, math.floor((s - pad) * 10) / 10), math.floor((w - pad) * 10) / 10,
-                    min(85.0, math.ceil((n + pad) * 10) / 10), math.ceil((e + pad) * 10) / 10))
+        flat = math.cos(math.radians((s + n) / 2))
+        high = max(n - s, (e - w) * flat * 9 / 16, 0.05) * 1.7  # as wide as the screen, with room for a look at the edge
+        y, x, wide = (s + n) / 2, (w + e) / 2, high * 16 / 9 / flat
+        ask = (max(-85.0, math.floor((y - high / 2) * 10) / 10), math.floor((x - wide / 2) * 10) / 10,
+               min(85.0, math.ceil((y + high / 2) * 10) / 10), math.ceil((x + wide / 2) * 10) / 10)
+        out.append({"stops": (s, w, n, e), "ask": ask,
+                    "file": next((p for b, p in kept if b[0] < s and b[1] < w and b[2] > n and b[3] > e), None)})
     return out
 
 
@@ -200,8 +203,8 @@ def compact(data: bytes) -> dict[str, list]:
 
 
 def roads(pr: Project, agreed: bool = False, file: str = "") -> str:
-    todo = [b for b in regions(pr) if classes(b)]
-    left = [b for b in todo if not cache(pr, b).is_file()]
+    todo = [r for r in regions(pr) if r["file"] or classes(r["ask"])]
+    left = [r["ask"] for r in todo if not r["file"]]
     if not todo:
         return "no roads are needed: the places are single or too far apart; the map draws straight lines"
     if left and file:
@@ -233,10 +236,9 @@ def write_roads(path: pathlib.Path, lines: dict) -> None:
 def load_roads(pr: Project) -> dict[str, list]:
     out: dict[str, list] = {}
     try:
-        for b in regions(pr):
-            if cache(pr, b).is_file():
-                for k, v in json.loads(gzip.decompress(cache(pr, b).read_bytes())).items():
-                    out.setdefault(k, []).extend(v)
+        for file in sorted({r["file"] for r in regions(pr) if r["file"]}):
+            for k, v in json.loads(gzip.decompress(file.read_bytes())).items():
+                out.setdefault(k, []).extend(v)
     except (OSError, ValueError, EOFError) as e:
         raise TfError(f"the saved roads are damaged ({e}); delete the folder {pr.root / 'map'} and run roads again") from None
     return out
@@ -323,7 +325,7 @@ def route(pr: Project) -> dict:
     stops, media = places(pr), points(pr) if pr.table.is_file() else []
     saved = pr.root / "map/route.json"
     stamp = json.dumps([[(r["place"], r["at"], r["from"], r["to"]) for r in stops], media,
-                        [cache(pr, b).name for b in regions(pr) if cache(pr, b).is_file()], 1])
+                        [r["file"].name for r in regions(pr) if r["file"]], 1])
     try:
         old = json.loads(saved.read_text(encoding="utf-8"))
         if old["stamp"] == stamp:

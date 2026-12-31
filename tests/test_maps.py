@@ -66,9 +66,11 @@ class Places(unittest.TestCase):
 
     def test_what_is_sent(self):
         geo.find(self.pr)
-        (b,) = geo.regions(self.pr)  # the town is a single place: no roads needed there
+        (r,) = geo.regions(self.pr)  # the town is a single place: no roads needed there
+        b = r["ask"]
         q = geo.query(b)
         self.assertLessEqual(b[0], 34.95)
+        self.assertGreater((b[3] - b[1]) * 0.82 / (b[2] - b[0]), 1.35)  # as wide as the picture, so no empty strip beside the roads
         for exact in ("35.301", "25.101", "50.0", "jpg", "2021"):
             self.assertNotIn(exact, q)
         self.assertIn('way[highway~"^(motorway|', q)
@@ -154,6 +156,13 @@ class Drawing(unittest.TestCase):
         zoom = np.log([v[2] for v in views])
         self.assertLess(np.abs(np.diff(zoom, 2)).max(), 0.12)  # no jerk
 
+    def test_faint_text(self):
+        pic = maps.Picture(self.trip, (320, 180), 0.5)
+        for k in (0, 0.4, 1):
+            im = maps.Image.new("RGB", (200, 60))
+            pic.write(im, (20, 10), "Text", pic.big, (255, 255, 255), k)
+            self.assertAlmostEqual(np.asarray(im).max(), 255 * k, delta=2)
+
     def test_frames(self):
         for spec in ("1", "2", "3", "all", "2-4"):
             ims = [np.asarray(i) for i in maps.frames(self.trip, spec, 30, 10, (320, 180), 0.17)]
@@ -186,6 +195,14 @@ class InTheFilm(unittest.TestCase):
             self.assertEqual(ff.frames(film), 150 + 210 - 30)
             p = self.picture(film, 7.5)
             self.assertGreater(p[40:100, 480:600].mean() - p[200:300, 40:160].mean(), 25)  # the card lies on the dark picture
+            (root / "stats.tsv").write_text("km\tkm\n1234\tsteps\ncredit\tMusic: nobody\n", encoding="utf-8")
+            self.assertIn("places with a name", tf("stats", root))
+            e.write_text(head + "a.jpg\t0\t3" + "\t" * 7 + "\nstats\t0\t5" + "\t" * 5 + "Trip|two days\t\n", encoding="utf-8")
+            tf("render", root, "--size", "640x360")
+            p = self.picture(root / "drafts/draft-02.mp4", 4.7)
+            self.assertGreater((p[30:330, 420:620] > 180).sum(), 300)  # headline and numbers
+            (root / "stats.tsv").write_text("7 days\n", encoding="utf-8")
+            self.assertIn("stats.tsv, line 1", " ".join(edl.load(Project.open(str(root)))[1]))
             for bad, why in (("map:3\t0\t5", "no visible place 3"), ("map:\t0\t5", "map row is"), ("map:all\t0\t2", "at least 4 s")):
                 e.write_text(head + bad + "\t" * 6 + "\n", encoding="utf-8")
                 self.assertIn(why, " ".join(edl.load(Project.open(str(root)))[1]))

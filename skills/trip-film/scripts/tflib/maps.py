@@ -8,22 +8,26 @@ import functools
 import math
 import pathlib
 import subprocess
+from datetime import date
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from . import caption, ff, geo, shots
-from .project import Project
+from .project import Project, TfError, read_tsv
 
 WORLD = pathlib.Path(__file__).resolve().parents[2] / "assets/map/world.npz"
-SEA, SHOAL, LAND, EDGE = (22, 38, 56), (33, 56, 78), (206, 198, 172), (240, 236, 222)
-ICE, ROAD, BORDER = (238, 244, 250), (163, 142, 108), (150, 128, 118)
+SEA, LAND = (22, 38, 56), (206, 198, 172)
+LIGHT = {"sea": SEA, "shoal": (33, 56, 78), "land": LAND, "edge": (240, 236, 222), "ice": (238, 244, 250), "road": (163, 142, 108),
+         "border": (150, 128, 118)}
+DARK = {"sea": (14, 22, 33), "shoal": (20, 31, 45), "land": (50, 60, 71), "edge": (98, 110, 121), "ice": (84, 98, 112),
+        "road": (77, 87, 97), "border": (112, 118, 126)}  # under the numbers at the end of the film
 TRAIL, LEG, PIN, INK, CASE = (255, 255, 255), (255, 134, 38), (255, 110, 34), (12, 16, 22), (104, 80, 62)
 # a road class is drawn while the picture is less than this many km high; it fades over a factor of two
 SHOWN = {"motorway": 2400, "trunk": 1200, "primary": 700, "secondary": 260, "tertiary": 120, "unclassified": 45,
          "residential": 16, "living_street": 16}
 WIDE = {"motorway": 2.4, "trunk": 2.2, "primary": 1.8, "secondary": 1.4}
-VERSION = 3  # part of the cache keys: raise it when the same map looks different
+VERSION = 6  # part of the cache keys: raise it when the same map looks different
 S = 2  # drawn twice as large, for smooth edges
 CARD = (0.25, 0.33)  # share of the film's width and height
 OSM = "© OpenStreetMap contributors"
@@ -149,10 +153,15 @@ class Trip:
                 out.append((kind, p))
         return out
 
+    def share(self, a: int, p: int, b: int) -> float:
+        """How much of the way from a to b is behind when p is reached."""
+        long = [sum(float(np.hypot(*np.diff(q, axis=0).T).sum()) for _, q in self.pieces(a, z)) for z in (p, b)]
+        return long[0] / max(long[1], 1e-12)
+
     # -- where the camera stands: (x, y of the middle, height) ---------------------------------------------------
     def least(self, y: float) -> float:
         """Closer than this there is nothing to see: the coast is rough, and without roads the land is empty."""
-        return (8 if "residential" in self.roads else 45) / 6371 * math.cosh(y)
+        return (5 if "residential" in self.roads else 45) / 6371 * math.cosh(y)
 
     def fit(self, p: np.ndarray, ratio: float, room: float = 1.45) -> tuple[float, float, float]:
         lo, hi = p.min(0), p.max(0)
@@ -204,7 +213,8 @@ def choose(trip_places: list[int], spec: str) -> tuple[int, int, bool]:
 
 
 class Picture:
-    def __init__(self, trip: Trip, size: tuple[int, int], unit: float):
+    def __init__(self, trip: Trip, size: tuple[int, int], unit: float, colours: dict = LIGHT):
+        self.colours = colours
         self.trip, self.w, self.h = trip, size[0] * S, size[1] * S
         self.u = unit * S  # one point of a 1080p picture
         self.last: tuple = (None, None)
@@ -223,7 +233,8 @@ class Picture:
     def ground(self, v) -> Image.Image:
         if self.last[0] == v:
             return self.last[1].copy()
-        im = Image.new("RGB", (self.w, self.h), SEA)
+        c = self.colours
+        im = Image.new("RGB", (self.w, self.h), c["sea"])
         d, u, edge = ImageDraw.Draw(im), self.u, 30 * self.u
         turns = [t for t in (-2 * math.pi, 0, 2 * math.pi) if abs(v[0] - t) < math.pi + v[2] * self.w / self.h]
 
@@ -237,24 +248,24 @@ class Picture:
                         yield p.ravel().tolist(), bool(hole[i])
         land = list(rings("land"))
         for p, _ in land:
-            d.line(p + p[:2], fill=SHOAL, width=round(13 * u), joint="curve")
+            d.line(p + p[:2], fill=c["shoal"], width=round(13 * u), joint="curve")
         for p, hole in land:
-            d.polygon(p, fill=SEA if hole else LAND)
-            d.line(p + p[:2], fill=EDGE, width=max(1, round(1.4 * u)))
+            d.polygon(p, fill=c["sea"] if hole else c["land"])
+            d.line(p + p[:2], fill=c["edge"], width=max(1, round(1.4 * u)))
         for p, hole in rings("ice"):
-            d.polygon(p, fill=LAND if hole else ICE)
+            d.polygon(p, fill=c["land"] if hole else c["ice"])
         for p, hole in rings("lake"):
-            d.polygon(p, fill=LAND if hole else SHOAL)
+            d.polygon(p, fill=c["land"] if hole else c["shoal"])
         high = km_high(v)
         for kind in reversed(geo.CLASSES):
             k = min(1.0, math.log2(max(1.0, 2 * SHOWN[kind] / high)))
             if kind in self.trip.roads and k > 0:
-                self.lines(d, self.trip.roads[kind], v, mix(LAND, ROAD, k), WIDE.get(kind, 1.1) * u)
+                self.lines(d, self.trip.roads[kind], v, mix(c["land"], c["road"], k), WIDE.get(kind, 1.1) * u)
         shapes, corners, _ = world()["border"]
         for t in turns:
             w = (v[0] - t, *v[1:])
             for i in self.seen(corners, w):
-                self.dashes(d, thin(self.px(shapes[i], w)), BORDER, 2 * u, 9 * u, 6 * u)
+                self.dashes(d, thin(self.px(shapes[i], w)), c["border"], 2 * u, 9 * u, 6 * u)
         self.last = v, im
         return im.copy()
 
@@ -326,10 +337,20 @@ class Picture:
         y = min(max(y, 14 * self.u), self.h - h - 14 * self.u)
         return x, y, x + w, y + h
 
-    def label(self, d, text: str, font, box, k: float) -> None:
+    @staticmethod
+    def write(im: Image.Image, at, text: str, font, colour, k: float = 1.0, anchor: str = "la") -> None:
+        """Text that can be faint: Pillow's own ignores the transparency of its colour."""
+        if k <= 0 or not text:
+            return
+        x0, y0, x1, y1 = font.getbbox(text, anchor=anchor)
+        mask = Image.new("L", (math.ceil(x1 - x0) + 4, math.ceil(y1 - y0) + 4), 0)
+        ImageDraw.Draw(mask).text((2 - x0, 2 - y0), text, font=font, fill=round(255 * min(1.0, k)), anchor=anchor)
+        im.paste(colour, (round(at[0] + x0) - 2, round(at[1] + y0) - 2), mask)
+
+    def label(self, im, d, text: str, font, box, k: float) -> None:
         if text and k > 0:
             d.rounded_rectangle(box, radius=7 * self.u, fill=(*INK, round(185 * k)))
-            d.text(((box[0] + box[2]) / 2, (box[1] + box[3]) / 2), text, font=font, fill=(255, 255, 255, round(255 * k)), anchor="mm")
+            self.write(im, ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2), text, font, (255, 255, 255), k, "mm")
 
     def finish(self, im: Image.Image, d) -> Image.Image:
         if self.trip.roads:  # the licence of the road data asks for it on the picture
@@ -393,7 +414,7 @@ def frames(trip: Trip, spec: str, n: int, fps: int, size: tuple[int, int], unit:
                 pic.dot(d, q)
                 if k > 0.02:
                     pic.pin(d, q, k)
-                pic.label(d, name(a), pic.big, pic.label_box(name(a), pic.big, q[0], q[1] + 12 * pic.u), k)
+                pic.label(im, d, name(a), pic.big, pic.label_box(name(a), pic.big, q[0], q[1] + 12 * pic.u), k)
             q, k = pic.px(trip.at(b), v), (t - t1 + 0.25) / 0.45
             if k > 0:
                 fall = 0 if k >= 1 else abs(math.cos(k * math.pi * 1.5)) * (1 - k) ** 2
@@ -403,7 +424,7 @@ def frames(trip: Trip, spec: str, n: int, fps: int, size: tuple[int, int], unit:
                     d.ellipse([q[0] - r, q[1] - r * 0.45, q[0] + r, q[1] + r * 0.45], outline=(*PIN, round(220 * (1 - wave))),
                               width=round(3 * pic.u))
                 pic.pin(d, q, drop=fall * pic.h * 0.25)
-            pic.label(d, name(b), pic.big, pic.label_box(name(b), pic.big, q[0], q[1] + above), ease((t - t1) / 0.4))
+            pic.label(im, d, name(b), pic.big, pic.label_box(name(b), pic.big, q[0], q[1] + above), ease((t - t1) / 0.4))
             yield pic.finish(im, d)
         return
 
@@ -442,9 +463,120 @@ def frames(trip: Trip, spec: str, n: int, fps: int, size: tuple[int, int], unit:
                 pic.dot(d, dots[p])
         speed = dur * 0.5
         for p, box in labels.items():
-            pic.label(d, name(p), pic.small, box, min(1.0, max(0.0, (c - first[p]) * speed * 2.5 + (0.35 if c >= 1 else 0)
+            pic.label(im, d, name(p), pic.small, box, min(1.0, max(0.0, (c - first[p]) * speed * 2.5 + (0.35 if c >= 1 else 0)
                                                                + (max(0, t - t1) * 3 if c >= first[p] else 0))))
         yield pic.finish(im, d)
+
+
+def number(v: float) -> str:
+    return f"{round(v):,}".replace(",", "\u202f")
+
+
+def facts(pr: Project) -> dict[str, float]:
+    """What can be counted without asking anyone."""
+    ok = [r for r in read_tsv(pr.table) if r["state"] == "ok" and not pr.excluded(r["file"])]
+    days = {r["date"][:10] for r in ok if r["date"]}
+    out = {"photos": sum(r["kind"] == "photo" for r in ok), "videos": sum(r["kind"] == "video" for r in ok),
+           "days with pictures": len(days)}
+    if days:
+        out["days from the first to the last"] = (date.fromisoformat(max(days)) - date.fromisoformat(min(days))).days + 1
+    try:
+        r = geo.route(pr)
+        out |= {"km": round(r["km"]), "places with a name": len({p["name"] for p in geo.places(pr) if p["name"]}),
+                "km by air": round(sum(geo.km(r["points"][i][::-1], r["points"][j][::-1]) for i, j, k in r["legs"] if k == "air"))}
+    except TfError:
+        pass
+    return out
+
+
+def numbers(pr: Project) -> list[tuple[str, str]]:
+    """stats.tsv: value, label; value may be km, and credit for a small line below. Checked."""
+    path = pr.root / "stats.tsv"
+    if not path.is_file():
+        raise TfError("there is no stats.tsv; see: tf.py stats")
+    out = []
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if line.strip():
+            v, tab, label = line.partition("\t")
+            v, label = v.strip(), label.strip()
+            if not tab or not v or not label:
+                raise TfError(f"stats.tsv, line {n}: write a value, a tab and a label")
+            out.append((number(geo.route(pr)["km"]) if v == "km" else v, label))
+    if not 1 <= sum(v != "credit" for v, _ in out) <= 6 or sum(v == "credit" for v, _ in out) > 4:
+        raise TfError("stats.tsv: 1 to 6 numbers and at most 4 credits fit on the picture")
+    return out
+
+
+def stats_text(pr: Project) -> str:
+    return "\n".join(f"{number(v):>8}  {k}" for k, v in facts(pr).items()) + f"""
+
+For the closing picture write {pr.root / 'stats.tsv'}, one line per number: value, tab, label in the language of the film
+and in the right form for that number. 3 to 5 numbers that tell something about this trip are best; the value km is
+filled in by itself. A line 'credit', tab, text gives a small line below, for example the author of the music.
+Then add the row 'stats' to edl.tsv with 0 and 10 seconds; its caption (title|subtitle) becomes the headline."""
+
+
+def stats(trip: Trip, values: list[tuple[str, str]], title: str, sub: str, n: int, fps: int, size: tuple[int, int]):
+    """The trip draws itself once more, dark, while the numbers count up beside it."""
+    pic = Picture(trip, size, size[1] / 1080, DARK)
+    w, h, u, dur = pic.w, pic.h, pic.u, n / fps
+    group = max(geo.groups([s["at"] for s in trip.stops]), key=len)  # the region most of the trip was in
+    here = [trip.stops[i]["place"] for i in group]
+    v = trip.region(here[0], 0.6 * w / h) or trip.near(here[0], 0.6 * w / h)
+    v = v[0] + v[2] * 0.92 * w / h * 0.17, v[1], v[2] * 0.92  # the region stands in the left part
+    ends = [trip.pins[p] for p in here]
+    now = trip.pieces(min(ends), max(ends))
+    reached = {p: trip.share(min(ends), trip.pins[p], max(ends)) for p in here}
+    base = pic.ground(v)
+    veil = np.clip((np.arange(w) / w - 0.56) / 0.12, 0, 1) * 235
+    base.paste(DARK["sea"], (0, 0, w, h), Image.fromarray(np.broadcast_to(veil.astype(np.uint8), (h, w))))
+    x, room = 0.67 * w, 0.29 * w
+
+    def fitting(path: str, text: str, points: float):
+        while ImageFont.truetype(path, round(points * u)).getlength(text) > room and points > 14:
+            points *= 0.94
+        return ImageFont.truetype(path, round(points * u))
+    counted, credits = [(a, b) for a, b in values if a != "credit"], [b for a, b in values if a == "credit"]
+    head, below = fitting(trip.bold, title, 84), fitting(trip.regular, sub, 38)
+    big, tiny = ImageFont.truetype(trip.bold, round(68 * u)), ImageFont.truetype(trip.regular, round(20 * u))
+    right = x + max(big.getlength(a) for a, _ in counted)
+    side = min((fitting(trip.regular, b, 34) for _, b in counted), key=lambda f: f.size)
+    while max(side.getlength(b) for _, b in counted) > 0.965 * w - right - 18 * u and side.size > 12 * u:
+        side = ImageFont.truetype(trip.regular, side.size - 1)
+    y0, t0, t1 = 0.13 * h, 0.06 * dur, 0.62 * dur
+    grey, white = (205, 210, 215), (255, 255, 255)
+    for f in range(n):
+        t = f / fps
+        c = ease((t - t0) / (t1 - t0))
+        im = base.copy()
+        d = ImageDraw.Draw(im, "RGBA")
+        pic.way(d, now, v, c, LEG, 5 * u, (30, 26, 26))
+        for p in here:
+            if c >= reached[p] - 1e-6:
+                pic.dot(d, pic.px(trip.at(p), v), 0.8)
+        k = ease((t - 0.1) / 0.9)
+        pic.write(im, (x + (1 - k) * 30 * u, y0), title, head, white, k)
+        pic.write(im, (x + (1 - k) * 30 * u, y0 + 104 * u), sub, below, grey, k)
+        d.line((x, y0 + 166 * u, x + k * 300 * u, y0 + 166 * u), fill=(*LEG, round(255 * k)), width=round(4 * u))
+        for i, (value, text) in enumerate(counted):
+            begin = 0.8 + i * 0.4
+            k = ease((t - begin) / 0.7)
+            if k <= 0:
+                continue
+            whole = value.replace("\u202f", "")
+            if whole.isdigit() and int(whole) >= 100:  # a small number would not fit its label on the way
+                value = number(int(whole) * ease((t - begin) / max(0.5, t1 - begin)))
+            y = y0 + 268 * u + i * 104 * u
+            pic.write(im, (right + (1 - k) * 30 * u, y), value, big, white, k, "rs")
+            pic.write(im, (right + (18 + (1 - k) * 30) * u, y), text, side, grey, k, "ls")
+        k = ease(t - t1 * 0.45)  # long enough on screen to be read
+        for i, text in enumerate(credits + ([OSM] if trip.roads else [])):
+            pic.write(im, (0.035 * w, h - (len(credits) + bool(trip.roads) - i) * 29 * u - 8 * u), text, tiny, (170, 178, 186), k)
+        yield im.reduce(S)
+
+
+def stats_shot(trip: Trip, values, title, sub, n, fps, size, dst, fast) -> None:
+    pipe(dst, size, fps, "rgb24", ["-vf", shots.OUT, *shots.codec(fast)], stats(trip, values, title, sub, n, fps, size))
 
 
 def pipe(dst: pathlib.Path, size: tuple[int, int], fps: int, pix: str, out: list[str], pictures) -> None:
@@ -501,7 +633,7 @@ def trip_of(root: str, known: str) -> Trip:
 
 def work(root: str, known: str, what: str, *args) -> None:
     """One map in a process of its own: drawing keeps Python busy, so threads would only wait for each other."""
-    (card if what == "card" else shot)(trip_of(root, known), *args)
+    {"card": card, "shot": shot, "stats": stats_shot}[what](trip_of(root, known), *args)
 
 
 def place(film: tuple[int, int]) -> str:

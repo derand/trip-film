@@ -22,7 +22,8 @@ video editing or the terminal.
 | Contact sheets, on which the agent looks at everything | works |
 | Edit list, drafts, the final film: moves over photos, level horizons in panoramas, collages, transitions, captions, colour, music under the original sound | works |
 | Automatic check of the result: lost frames, black or frozen picture, silence, loudness | works |
-| Animated maps: flights, the route along real roads, a small map in the corner | works; tried on one island country so far |
+| Animated maps: flights, the route along real roads, a small map in the corner | works; tried on an island country, a city and Tuscany |
+| Closing picture: the route and the numbers of the trip | works |
 | Help with finding and fitting music | planned |
 | `SKILL.md`, the instructions for agents | planned |
 | Voice-over | later |

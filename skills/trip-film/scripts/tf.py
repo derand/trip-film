@@ -9,6 +9,7 @@
   tf.py look <project>                     the shot log: which contact sheet is next, what is wrong or missing in the log
   tf.py places <project>                   stops of the trip, to be named for the maps; --again finds them anew
   tf.py roads <project> [--yes]            real roads for the maps; says what it would send, --yes after the user agreed
+  tf.py stats <project>                    numbers of the trip for the closing picture, and how to write it
   tf.py horizon <project> <photo> [<points>]  a panorama with a ruler, or made level along these points of its horizon
   tf.py check <project>                    errors and remarks about the edit list, chapters and their lengths
   tf.py transitions                        names for the transition column of the edit list
@@ -57,7 +58,8 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("project")
     c.add_argument("--jobs", type=int, default=0, help="files at a time; default: about half of the processor")
 
-    for name, about in (("look", "the shot log"), ("check", "check the edit list"), ("tidy", "delete rendered parts")):
+    for name, about in (("look", "the shot log"), ("check", "check the edit list"), ("tidy", "delete rendered parts"),
+                        ("stats", "numbers for the closing picture")):
         sub.add_parser(name, help=about).add_argument("project")
     c = sub.add_parser("places", help="the stops of the trip")
     c.add_argument("project")
@@ -142,6 +144,10 @@ def main() -> int:
         if a.cmd == "places":
             from tflib import geo
             print(geo.text(pr, geo.find(pr, a.again)))
+            return 0
+        if a.cmd == "stats":
+            from tflib import maps
+            print(maps.stats_text(pr))
             return 0
         if a.cmd == "roads":
             from tflib import geo

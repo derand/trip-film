@@ -1,7 +1,7 @@
 """The edit list: edl.tsv in the project, one row per shot in film order, tab-separated, with a header line.
 
   clip        file, as in shots.tsv; or a map of places.tsv: map:all (the whole trip), map:2-7 (this part of it),
-              map:3 (a flight from the place before to place 3)
+              map:3 (a flight from the place before to place 3); or stats: the numbers of the trip, see 'tf.py stats'
   start, end  seconds in the clip; for a photo or a map 0 and the seconds on screen (a map: 5 to 10,
               a flight to another region 9 or more)
   chapter     name of the chapter; a new name starts a new chapter
@@ -141,11 +141,20 @@ def one_row(pr: Project, n: int, raw: dict, media: dict, first: bool) -> tuple[d
                 bad.append(f"the caption font has no '{gone}' of the names in places.tsv; choose another one: tf.py set <project> font=<file>")
         except (ValueError, TfError) as e:
             bad.append(f"map: {e}")
+    if r["clip"] == "stats":
+        drawn = True
+        try:
+            text = "".join(a + b for a, b in maps.numbers(pr) if a != "credit") + "".join(b for a, b in maps.numbers(pr) if a == "credit")
+            geo.places(pr)
+            if gone := caption.missing(text, pr.conf.get("font") or caption.BOLD):
+                bad.append(f"the caption font has no '{gone}' of stats.tsv; choose another one: tf.py set <project> font=<file>")
+        except TfError as e:
+            bad.append(str(e))
     if drawn:
         if r["clip"] == "map:" or any(v for k, v in r["fx"].items() if k not in ("speed", "split")) or r["fx"]["speed"] != 1:
-            bad.append("a map row is map:all, map:3 or map:2-5 and takes no fx")
+            bad.append("a map row is map:all, map:3 or map:2-5, and neither it nor stats takes fx")
         if r["end"] - r["start"] < 4:
-            bad.append("a map needs at least 4 s")
+            bad.append("a map or stats row needs at least 4 s")
     for k, f in enumerate([] if drawn else [r["clip"], *r["fx"]["collage"]]):
         m = media.get(f)
         if pr.excluded(f):

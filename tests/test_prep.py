@@ -119,7 +119,7 @@ class Trip(unittest.TestCase):
             self.assertGreater(min(im.getpixel((5, 5))), 250)
         info = ff.probe(self.root / "proxy/phone/вид з гори.mov.mp4", "-show_entries", "format_tags:stream=height,r_frame_rate")
         self.assertNotIn("33.5", json.dumps(info))
-        self.assertEqual((info["streams"][0]["height"], info["streams"][0]["r_frame_rate"]), (360, "25/1"))
+        self.assertEqual((info["streams"][0]["height"], info["streams"][0]["r_frame_rate"]), (360, "30/1"))
 
     def test_every_file_on_a_sheet(self):
         ok = {f for f, r in self.rows.items() if r["state"] == "ok"}
@@ -135,7 +135,7 @@ class Trip(unittest.TestCase):
 
     def test_status_and_second_run(self):
         s = json.loads(tf("status", self.root, "--json"))
-        self.assertEqual(s["steps"], {"scan": True, "prep": True})
+        self.assertEqual([k for k, v in s["steps"].items() if v], ["scan", "prep"])
         old = {p: p.stat().st_mtime_ns for p in self.root.rglob("*.jpg")} | {p: p.stat().st_mtime_ns for p in self.root.rglob("*.mp4")}
         again = tf("prep", self.root)
         self.assertNotIn("videos (small copies)", again)

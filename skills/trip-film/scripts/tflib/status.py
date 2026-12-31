@@ -1,23 +1,50 @@
 """Where the project stands, read from the files the steps leave behind."""
-from .project import Project, read_tsv
+from .project import Project, TfError, read_tsv
 
 
 def of(pr: Project) -> dict:
     rows = read_tsv(pr.table)
-    ok = [r for r in rows if r["state"] == "ok"]
+    ok = {r["file"] for r in rows if r["state"] == "ok"}
     failed = {r["file"] for r in read_tsv(pr.root / "failed.tsv")}
     index = read_tsv(pr.sheets / "index.tsv")
-    shown = {r["file"] for r in index}
-    s = {"title": pr.conf["title"], "media": str(pr.media), "language": pr.conf["language"], "minutes": pr.conf["minutes"],
-         "excluded": pr.conf["exclude"], "files": len(ok), "failed": sorted(failed),
-         "steps": {"scan": bool(rows), "prep": bool(ok) and {r["file"] for r in ok} - failed == shown},
-         "sheets": sorted({r["sheet"] for r in index})}
-    if not s["steps"]["scan"]:
+    s = {k: pr.conf[k] for k in ("title", "media", "language", "minutes", "fps", "grade")}
+    s |= {"excluded": pr.conf["exclude"], "files": len(ok), "failed": sorted(failed)}
+    done = {"scan": bool(rows), "prep": bool(ok) and ok - failed == {r["file"] for r in index}, "look": False, "edl": False,
+            "draft": False, "final": False}
+    s["steps"] = done
+    if not done["scan"]:
         s["next"] = "scan"
-    elif not s["steps"]["prep"]:
+        return s
+    if not done["prep"]:
         s["next"] = "prep (before it, ask the user which files must not be shown to the AI provider: exclude)"
-    else:
-        s["next"] = f"look at the {len(s['sheets'])} contact sheets in {pr.sheets}"
+        return s
+    from . import look
+    log = look.run(pr)
+    done["look"] = not log["todo"] and not log["wrong"]
+    if not done["look"]:
+        s["next"] = f"look ({len(log['todo'])} of {log['sheets']} contact sheets to go, {len(log['wrong'])} with mistakes)"
+        return s
+    edl_file = pr.root / "edl.tsv"
+    if not edl_file.is_file():
+        s["next"] = "write the edit list edl.tsv from shots.tsv; agree the chapters with the user first"
+        return s
+    from . import edl
+    try:
+        errors = edl.load(pr)[1]
+    except TfError as e:
+        errors = [str(e)]
+    done["edl"] = not errors
+    if errors:
+        s["next"] = f"check ({len(errors)} mistakes in the edit list)"
+        return s
+    newer = lambda p: p.stat().st_mtime > edl_file.stat().st_mtime
+    drafts = sorted((pr.root / "drafts").glob("draft-*.mp4"), key=lambda p: p.stat().st_mtime)
+    s["last_draft"] = str(drafts[-1]) if drafts else ""
+    done["draft"] = bool(drafts) and newer(drafts[-1])
+    film = pr.root / "final/film.mp4"
+    done["final"] = film.is_file() and newer(film)
+    s["next"] = ("nothing, the film is ready: " + str(film)) if done["final"] else \
+        "show the draft to the user and collect corrections; when they are happy: render --final" if done["draft"] else "render"
     return s
 
 

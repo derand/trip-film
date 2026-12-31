@@ -12,9 +12,10 @@ people and agents who change the repository. How to *make a film* is in `skills/
 - Error messages say what the user can do. The user does not know the terminal; the agent talks for the tool.
 - No personal data in code, tests, examples or commit messages. Test media are generated.
 
-Tests (about a minute; from the repository root):
+Tests (from the repository root; about two minutes, or one when the classes run side by side):
 
     docker build -t trip-film skills/trip-film/docker
-    docker run --rm --network none -v "$PWD:/repo:ro" -w /repo --entrypoint python trip-film -m unittest discover -s tests -v
+    docker run --rm --network none -v "$PWD:/repo:ro" -w /repo/tests --entrypoint python trip-film -m unittest -v
+    docker run --rm --network none -v "$PWD:/repo:ro" -w /repo/tests --entrypoint python trip-film -m unittest test_film.Film
 
 or `python -m unittest discover -s tests -v` when ffmpeg 7+, numpy and Pillow are installed.

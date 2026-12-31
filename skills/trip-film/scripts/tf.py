@@ -6,6 +6,13 @@
   tf.py scan <project>                     what is in the folder: days, counts, places on the map, problems
   tf.py exclude <project> <pattern>...     files nobody may look at; --list shows them, --remove takes one back
   tf.py prep <project>                     JPGs, small video copies, calm spans, contact sheets
+  tf.py look <project>                     the shot log: which contact sheet is next, what is wrong or missing in the log
+  tf.py check <project>                    errors and remarks about the edit list, chapters and their lengths
+  tf.py transitions                        names for the transition column of the edit list
+  tf.py render <project> [--final]         a 480p draft, or the film in 1080p; --only 5-9 makes only these rows
+  tf.py verify <project>                   look for lost pictures, flashes, black, silence in the newest file
+  tf.py set <project> name=value...        title, language, minutes, grade, font, fps
+  tf.py tidy <project>                     delete rendered parts; films and the edit list stay
   tf.py status <project>                   where the project stands and what to do next
 
 Media files are only ever read. Every step can be stopped and started again; finished work is kept.
@@ -47,6 +54,28 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("project")
     c.add_argument("--jobs", type=int, default=0, help="files at a time; default: about half of the processor")
 
+    for name, about in (("look", "the shot log"), ("check", "check the edit list"), ("tidy", "delete rendered parts")):
+        sub.add_parser(name, help=about).add_argument("project")
+    sub.add_parser("transitions", help="list the transitions")
+
+    c = sub.add_parser("set", help="change settings")
+    c.add_argument("project")
+    c.add_argument("pairs", nargs="+", metavar="name=value")
+
+    c = sub.add_parser("render", help="make a draft or the film")
+    c.add_argument("project")
+    c.add_argument("--final", action="store_true", help="from the originals in 1080p")
+    c.add_argument("--only", default="", metavar="A-B", help="only these rows of the edit list")
+    c.add_argument("--size", default="", help="e.g. 1920x1080")
+    c.add_argument("--music", default="", help="a finished music track, laid under the film from its start")
+    c.add_argument("--music-level", type=float, default=None)
+    c.add_argument("--jobs", type=int, default=0)
+
+    c = sub.add_parser("verify", help="check a rendered file")
+    c.add_argument("project")
+    c.add_argument("file", nargs="?", default="", help="default: the newest one")
+    c.add_argument("--json", action="store_true")
+
     c = sub.add_parser("status", help="where we are and what is next")
     c.add_argument("project")
     c.add_argument("--json", action="store_true")
@@ -64,12 +93,18 @@ def main() -> int:
             pr = Project.create(a.media, a.project, a.title, a.language, a.minutes)
             print(f"project created: {pr.root}\nnext: scan")
             return 0
+        if a.cmd == "transitions":
+            from tflib import edl, ff
+            print("built in: " + ", ".join(sorted(ff.transitions())) + "\n\nslower, these take an @easing: "
+                  + ", ".join(sorted(edl.expressions(edl.GL))) + "\n\neasings: " + ", ".join(sorted(edl.expressions(edl.EASE))))
+            return 0
         pr = Project.open(a.project)
         if a.cmd == "exclude":
             pr.exclude(a.patterns, a.remove)
             print("\n".join(pr.conf["exclude"]) or "nothing is excluded")
             return 0
         if a.cmd == "status":
+            doctor.require()
             from tflib import status
             s = status.of(pr)
             print(json.dumps(s, ensure_ascii=False, indent=1) if a.json else status.text(s))
@@ -83,6 +118,28 @@ def main() -> int:
         if a.cmd == "prep":
             from tflib import prep
             return prep.run(pr, a.jobs)
+        if a.cmd == "set":
+            pr.change(a.pairs)
+        if a.cmd == "look":
+            from tflib import look
+            s = look.run(pr)
+            print(look.text(pr, s))
+            return 1 if s["wrong"] else 0
+        if a.cmd == "check":
+            from tflib import edl
+            rows, bad, remarks = edl.load(pr)
+            print(edl.report(pr, rows, bad, remarks))
+            return 1 if bad else 0
+        if a.cmd == "render":
+            from tflib import film
+            return film.run(pr, a.final, a.only, a.size, a.music, a.music_level, a.jobs)
+        if a.cmd == "verify":
+            from tflib import verify
+            return verify.run(pr, a.file, a.json)
+        if a.cmd == "tidy":
+            from tflib import film
+            print(f"{film.tidy(pr):.1f} GB freed")
+        return 0
     except TfError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

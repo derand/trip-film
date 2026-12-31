@@ -21,7 +21,7 @@ from .project import Project, TfError, nfc, write_tsv
 
 VIDEO = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".mts", ".avi"}
 PHOTO = {".heic", ".heif", ".jpg", ".jpeg", ".png"}
-COLS = ["file", "kind", "date", "date_from", "lat", "lon", "seconds", "width", "height", "orient", "state"]
+COLS = ["file", "kind", "date", "date_from", "lat", "lon", "seconds", "width", "height", "fps", "hdr", "orient", "state"]
 LIVE_MAX = 4.0  # a short clip with the name of a photo is the moving half of a live photo
 PIL.Image.MAX_IMAGE_PIXELS = 400_000_000  # panoramas are large, not hostile
 
@@ -89,14 +89,10 @@ def photo(path: pathlib.Path) -> dict:
 
 
 def video(path: pathlib.Path) -> dict:
-    info = ff.probe(path, "-show_entries", "format=duration:format_tags:stream=codec_type,width,height")
-    streams = [s for s in info.get("streams", []) if s.get("codec_type") == "video" and s.get("width")]
-    if not streams:
-        raise RuntimeError("no picture in the file")
-    fmt = info.get("format", {})
-    tags = fmt.get("tags") or {}
-    r = {"kind": "video", "orient": 1, "seconds": round(float(fmt.get("duration") or 0), 2),
-         "width": streams[0]["width"], "height": streams[0]["height"]}
+    info = ff.video_info(path)
+    tags = info["tags"]
+    r = {"kind": "video", "orient": 1, "seconds": round(info["seconds"], 2), "width": info["width"], "height": info["height"],
+         "fps": info["fps"], "hdr": "yes" if info["hdr"] else ""}
     apple, made = tags.get("com.apple.quicktime.creationdate"), tags.get("creation_time")
     if apple:
         r["date"], r["date_from"] = apple[:19], "iphone"
@@ -161,8 +157,21 @@ def run(pr: Project) -> dict:
                 and r["file"].rsplit(".", 1)[0].lower() in stems:
             r["state"] = "live photo part"
     rows.sort(key=lambda r: (r.get("date") or "9999", r["file"]))
+    if not pr.conf["fps"]:
+        pr.conf["fps"] = film_fps(rows)
+        pr.save()
     write_tsv(pr.table, COLS, rows)
     return summary(rows, other)
+
+
+def film_fps(rows: list[dict]) -> int:
+    """The film runs at the rate most of the footage was taken at, so that movement stays even."""
+    votes: Counter = Counter()
+    for r in rows:
+        if r["kind"] == "video" and r["state"] == "ok":
+            f = r["fps"]
+            votes[24 if 23 < f < 24.5 or 47 < f < 48.5 else 25 if 24.5 <= f < 26 or 49 < f < 51 else 30] += float(r["seconds"])
+    return votes.most_common(1)[0][0] if votes else 30
 
 
 def summary(rows: list[dict], other: Counter) -> dict:

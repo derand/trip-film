@@ -11,7 +11,7 @@ media= project=
 case $cmd in
   init) [ $# -ge 3 ] || { echo "init <media folder> <project>" >&2; exit 2; }
         media=$(cd "$2" && pwd -P); project=$(full "$3"); shift 3; set -- init "$media" "$project" "$@" ;;
-  scan|exclude|prep|status|look|places|check|music|render|verify)
+  scan|exclude|prep|look|places|check|music|render|verify|set|tidy|status)
         [ $# -ge 2 ] || { echo "$cmd <project>" >&2; exit 2; }
         project=$(cd "$2" && pwd -P); shift 2; set -- "$cmd" "$project" "$@"
         media=$(sed -n 's/^ *"media": "\(.*\)",*$/\1/p' "$project/project.json") ;;

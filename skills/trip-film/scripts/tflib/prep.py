@@ -1,14 +1,14 @@
 """Upright JPGs, small video copies, calm spans and contact sheets. Done files are kept, a stopped run goes on."""
 import os
 import pathlib
-import subprocess
 import tempfile
 import time
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor
 
 from PIL import Image, ImageOps
 
 from . import calm, ff, scan, sheets
+from . import jobs as pool
 from .project import Project, read_tsv, write_text, write_tsv
 
 TURN = {2: "hflip", 3: "hflip,vflip", 4: "vflip", 5: "transpose=0", 6: "transpose=1", 7: "transpose=3", 8: "transpose=2"}
@@ -65,12 +65,12 @@ def photo(src: pathlib.Path, dst: pathlib.Path, orient: int) -> None:
         part.unlink(missing_ok=True)
 
 
-def video(src: pathlib.Path, dst: pathlib.Path, threads: int) -> None:
+def video(src: pathlib.Path, dst: pathlib.Path, threads: int, fps: int) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     part = dst.with_name(".part-" + dst.name)
     try:
         ff.ffmpeg("-i", str(src), "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-threads", str(threads),
-                  "-vf", r"fps=25,scale=-2:min(480\,trunc(ih/2)*2),format=yuv420p", "-c:v", "libx264", "-preset", "veryfast",
+                  "-vf", ff.to_sdr(ff.video_info(src)) + rf"fps={fps},scale=-2:min(480\,trunc(ih/2)*2),format=yuv420p", "-c:v", "libx264", "-preset", "veryfast",
                   "-crf", "22", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", str(part))
         os.replace(part, dst)
     finally:
@@ -88,38 +88,19 @@ def run(pr: Project, jobs: int = 0) -> int:
     t0 = time.time()
     scan.run(pr)  # always: files may have been added, removed or excluded since the last time
     rows = [r for r in read_tsv(pr.table) if r["state"] == "ok"]
-    cores = max(1, (os.cpu_count() or 2) // 2)  # leave the other half to the user
+    cores, fps = pool.CORES, pr.conf["fps"]
     bad: dict[str, str] = {}
 
     def each(name: str, todo: list, workers: int, fn) -> None:
-        if not todo:
-            return
-        print(f"{name}: {len(todo)}", flush=True)
-        again = []
-        with ThreadPoolExecutor(workers) as ex:
-            left = {ex.submit(fn, r): r for r in todo}
-            try:
-                for i, f in enumerate(as_completed(left), 1):
-                    if isinstance(f.exception(), ff.Killed) and workers > 1:
-                        again.append(left[f])
-                    elif e := f.exception():
-                        bad[left[f]["file"]] = str(e).strip().split("\n")[-1][:200]
-                    if i % max(1, len(todo) // 10) == 0 or i == len(todo):
-                        print(f"  {i}/{len(todo)}, {time.time() - t0:.0f} s", flush=True)
-            except KeyboardInterrupt:
-                ex.shutdown(cancel_futures=True)
-                raise
-        if again:
-            each(name + ", again one at a time", again, 1, fn)
+        bad.update({todo[i]["file"]: e for i, e in pool.each(name, todo, workers, fn).items()})
 
-    src = lambda r: source(pr, r["file"])
-    jpg, mp4 = (lambda r: pr.photos / (r["file"] + ".jpg")), (lambda r: pr.proxy / (r["file"] + ".mp4"))
+    src, jpg, mp4 = (lambda r: pr.file(r["file"])), (lambda r: pr.jpg(r["file"])), (lambda r: pr.mp4(r["file"]))
     each("photos", [r for r in rows if r["kind"] == "photo" and not fresh(jpg(r), src(r))], jobs or min(cores, 4),
          lambda r: photo(src(r), jpg(r), int(r["orient"] or 1)))
     vids = sorted((r for r in rows if r["kind"] == "video"), key=lambda r: -float(r["seconds"]))
     n = jobs or max(1, min(4, cores // 2))
     each("videos (small copies)", [r for r in vids if not fresh(mp4(r), src(r))], n,
-         lambda r: video(src(r), mp4(r), max(1, cores // n)))
+         lambda r: video(src(r), mp4(r), max(1, cores // n), fps))
     rows = [r for r in rows if r["file"] not in bad]
     vids = [r for r in rows if r["kind"] == "video"]
 
@@ -147,15 +128,3 @@ def run(pr: Project, jobs: int = 0) -> int:
         print(f"FAILED {f}: {w}")
     print(f"done in {time.time() - t0:.0f} s: {len(rows)} files ready, {len(bad)} failed")
     return 1 if bad else 0
-
-
-def source(pr: Project, rel: str) -> pathlib.Path:
-    """media.tsv holds composed names; on disk a name may be decomposed."""
-    p = pr.media / rel
-    if p.exists():
-        return p
-    from .project import nfc
-    for q in pr.media.rglob("*"):
-        if nfc(q.relative_to(pr.media).as_posix()) == rel:
-            return q
-    return p

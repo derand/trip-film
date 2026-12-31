@@ -69,7 +69,7 @@ class Project:
         if p.is_dir() and any(x.name != ".DS_Store" for x in p.iterdir()):
             raise TfError(f"the folder is not empty: {p}")
         pr = cls(p, {"version": VERSION, "media": str(m), "title": title or m.name, "language": language,
-                     "minutes": minutes, "exclude": []})
+                     "minutes": minutes, "fps": 0, "grade": "balanced", "font": "", "exclude": []})
         pr.save()
         return pr
 
@@ -91,6 +91,39 @@ class Project:
 
     def save(self) -> None:
         write_text(self.root / "project.json", json.dumps(self.conf, ensure_ascii=False, indent=1) + "\n")
+
+    def file(self, rel: str) -> pathlib.Path:
+        """The original. media.tsv holds composed names; on disk a name may be decomposed."""
+        p = self.media / rel
+        if p.exists():
+            return p
+        return next((q for q in self.media.rglob("*") if nfc(q.relative_to(self.media).as_posix()) == rel), p)
+
+    def jpg(self, rel: str) -> pathlib.Path:
+        return self.photos / (rel + ".jpg")
+
+    def mp4(self, rel: str) -> pathlib.Path:
+        return self.proxy / (rel + ".mp4")
+
+    def change(self, pairs: list[str]) -> None:
+        from .film import GRADES
+        for x in pairs:
+            k, eq, v = x.partition("=")
+            try:
+                if not eq or k not in ("title", "language", "minutes", "grade", "font", "fps"):
+                    raise TfError("settings: title, language, minutes, grade, font, fps; write them as name=value")
+                if k == "grade" and v not in GRADES:
+                    raise TfError("grade is one of " + ", ".join(GRADES))
+                if k == "fps" and v not in ("24", "25", "30"):
+                    raise TfError("fps is 24, 25 or 30")
+                if k == "font" and v:
+                    v = str(pathlib.Path(v).expanduser().resolve())
+                    if not pathlib.Path(v).is_file():
+                        raise TfError(f"no such font file: {v}")
+                self.conf[k] = float(v) if k == "minutes" else int(v) if k == "fps" else v
+            except ValueError:
+                raise TfError(f"'{v}' is not a number") from None
+        self.save()
 
     # -- files nobody may look at -------------------------------------------------------------------------------
     def excluded(self, rel: str) -> bool:
@@ -129,14 +162,14 @@ class Project:
 
     def forget_excluded(self) -> None:
         """Remove what was already made from excluded files; contact sheets may show them, so all of them go."""
-        gone = False
         for base in (self.photos, self.proxy):
             for f in list(base.rglob("*")) if base.is_dir() else []:
                 if f.is_file() and self.excluded(f.relative_to(base).with_suffix("").as_posix()):
                     f.unlink()
-        shown = {r["file"] for r in read_tsv(self.sheets / "index.tsv")}
-        if any(self.excluded(f) for f in shown):
-            gone = True
-        if gone:
+        if any(self.excluded(r["file"]) for r in read_tsv(self.sheets / "index.tsv")):
             shutil.rmtree(self.sheets)
+            shutil.rmtree(self.root / "cache", ignore_errors=True)  # rendered parts have no names to pick by
+            for f in ("shots.tsv", "calm.tsv", "motion.tsv", ".calm-done"):
+                (self.root / f).unlink(missing_ok=True)
+            print("the contact sheets are made again without these files; drafts rendered before may still show them")
         self.table.unlink(missing_ok=True)  # the next scan writes it again

@@ -9,7 +9,8 @@ from . import ff
 from .project import TfError
 
 FILTERS = {"xfade", "zoompan", "xstack", "overlay", "curves", "colorbalance", "vibrance", "unsharp", "vignette", "gblur",
-           "loudnorm", "ebur128", "alimiter", "amix", "acrossfade", "movie", "scale", "tile", "fade"}
+           "loudnorm", "ebur128", "alimiter", "amix", "acrossfade", "movie", "scale", "fade", "tpad", "trim"}
+WANTED = {"zscale": "HDR videos from newer phones will look pale without it"}
 ENCODERS = {"libx264", "aac", "qtrle", "mjpeg"}
 MIN_FFMPEG = (7, 0)  # earlier versions cannot tell how the tiles of an iPhone photo fit together
 MIN_PYTHON = (3, 10)
@@ -36,6 +37,9 @@ def checks(project: str | None = None) -> list[dict]:
         lack = sorted(FILTERS - ff.names("filters")) + sorted(ENCODERS - ff.names("encoders"))
         add("ffmpeg parts", not lack, "all there" if not lack else "missing: " + ", ".join(lack),
             "a full ffmpeg build (with libx264)")
+        for f, why in WANTED.items():
+            if f not in ff.names("filters"):
+                out[-1]["found"] += f"; no {f}: {why}"
     where = pathlib.Path(project).expanduser().resolve() if project else pathlib.Path.cwd()
     while not where.exists():
         where = where.parent

@@ -6,7 +6,7 @@ import subprocess
 
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-from . import ff
+from . import ff, level
 
 # every part of the film carries the same colour description; mixed ones made some shots pale
 BT709 = "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
@@ -28,6 +28,13 @@ def on_blur(w: int, h: int) -> str:
 
 
 def photo(src: pathlib.Path, name: str, fx: dict, n: int, fps: int, size: tuple[int, int], dst: pathlib.Path, fast: bool) -> None:
+    if fx["horizon"]:
+        flat = dst.with_suffix(".level.jpg")
+        try:
+            level.straighten(src, fx["horizon"]).save(flat, "JPEG", quality=95)
+            return photo(flat, name, fx | {"horizon": []}, n, fps, size, dst, fast)
+        finally:
+            flat.unlink(missing_ok=True)
     w, h = size
     with Image.open(src) as im:
         iw, ih = im.size
@@ -43,7 +50,7 @@ def photo(src: pathlib.Path, name: str, fx: dict, n: int, fps: int, size: tuple[
         cx, cy, z = fx["zoom"]
         v = cover + move(f"1+{z - 1:.3f}*{e}", f"max(0,min(iw-iw/zoom,{cx:.4f}*iw-iw/zoom/2))",
                          f"max(0,min(ih-ih/zoom,{cy:.4f}*ih-ih/zoom/2))")
-    elif iw >= 1.9 * ih:  # panorama: a slow look from left to right
+    elif level.panorama(iw, ih):  # panorama: a slow look from left to right
         pw = max(bw + 2, round(bh * iw / ih) // 2 * 2)
         # scaled once, then repeated: scaling a panorama for every frame took ten times longer
         ff.ffmpeg("-i", str(src), "-filter_complex",

@@ -7,6 +7,7 @@
   tf.py exclude <project> <pattern>...     files nobody may look at; --list shows them, --remove takes one back
   tf.py prep <project>                     JPGs, small video copies, calm spans, contact sheets
   tf.py look <project>                     the shot log: which contact sheet is next, what is wrong or missing in the log
+  tf.py horizon <project> <photo> [<points>]  a panorama with a ruler, or made level along these points of its horizon
   tf.py check <project>                    errors and remarks about the edit list, chapters and their lengths
   tf.py transitions                        names for the transition column of the edit list
   tf.py render <project> [--final]         a 480p draft, or the film in 1080p; --only 5-9 makes only these rows
@@ -56,6 +57,10 @@ def parser() -> argparse.ArgumentParser:
 
     for name, about in (("look", "the shot log"), ("check", "check the edit list"), ("tidy", "delete rendered parts")):
         sub.add_parser(name, help=about).add_argument("project")
+    c = sub.add_parser("horizon", help="make the horizon of a panorama level")
+    c.add_argument("project")
+    c.add_argument("photo", help="as in shots.tsv")
+    c.add_argument("points", nargs="?", default="", help="e.g. '0.1,0.52|0.5,0.55|0.9,0.58'")
     sub.add_parser("transitions", help="list the transitions")
 
     c = sub.add_parser("set", help="change settings")
@@ -125,6 +130,10 @@ def main() -> int:
             s = look.run(pr)
             print(look.text(pr, s))
             return 1 if s["wrong"] else 0
+        if a.cmd == "horizon":
+            from tflib import level
+            print(level.run(pr, a.photo, a.points))
+            return 0
         if a.cmd == "check":
             from tflib import edl
             rows, bad, remarks = edl.load(pr)

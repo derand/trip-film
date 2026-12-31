@@ -20,7 +20,7 @@ video editing or the terminal.
 |---|---|
 | Reading photos, videos, panoramas, HDR and iPhone live photos | works |
 | Contact sheets, on which the agent looks at everything | works |
-| Edit list, drafts, the final film: moves over photos, collages, transitions, captions, colour, music under the original sound | works |
+| Edit list, drafts, the final film: moves over photos, level horizons in panoramas, collages, transitions, captions, colour, music under the original sound | works |
 | Automatic check of the result: lost frames, black or frozen picture, silence, loudness | works |
 | Animated maps of the route, for any region | next |
 | Help with finding and fitting music | planned |

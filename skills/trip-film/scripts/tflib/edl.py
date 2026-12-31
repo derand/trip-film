@@ -12,6 +12,8 @@
               rotl, rotr            turn a clip filmed sideways
               x1.5                  faster (0.25 to 4)
               zoom=0.3,0.6,1.5      photo: move towards a point (0..1 of width and height), at most this much larger
+              horizon=0.1,0.52|0.9,0.58   panorama: points on the horizon (0..1 of width and height), which becomes
+                                    straight and level; find and try them with 'tf.py horizon'
               collage=b.jpg|c.jpg   photo: one or two more photos (as in shots.tsv) on the same screen
               split=0.6             collage of two: share of the first photo
               at=0.4,0.3,1.2        collage: what the first photo is cropped around, and how much closer
@@ -20,7 +22,7 @@ import functools
 import pathlib
 import re
 
-from . import caption, ff
+from . import caption, ff, level
 from .project import Project, TfError, read_tsv
 
 COLS = ["clip", "start", "end", "chapter", "note", "sound", "transition", "caption", "fx"]
@@ -76,7 +78,7 @@ def xfade(name: str, seconds: float) -> str:
 
 
 def effects(text: str) -> dict:
-    out = {"turn": "", "speed": 1.0, "zoom": None, "collage": [], "split": 0.5, "at": None}
+    out = {"turn": "", "speed": 1.0, "zoom": None, "collage": [], "split": 0.5, "at": None, "horizon": []}
 
     def point(v: str, third: float) -> tuple[float, float, float]:
         p = [float(x) for x in v.split(",")]
@@ -93,6 +95,8 @@ def effects(text: str) -> dict:
                 out["speed"] = float(tok[1:])
             elif key == "zoom":
                 out["zoom"] = point(val, 1.5)
+            elif key == "horizon":
+                out["horizon"] = level.points(val)
             elif key == "at":
                 out["at"] = point(val, 1.0)
             elif key == "split" and 0.2 <= float(val) <= 0.8:
@@ -143,12 +147,14 @@ def one_row(pr: Project, n: int, raw: dict, media: dict, first: bool) -> tuple[d
         r["start"], r["end"] = 0.0, z - a
         if fx["turn"] or fx["speed"] != 1:
             bad.append("rotl, rotr and x are for videos only")
+        if fx["horizon"] and (fx["collage"] or not level.panorama(int(m["width"] or 0), int(m["height"] or 0))):
+            bad.append("horizon is for panoramas only, and not inside a collage")
     else:
         r["end"] = min(z, long)
         if z > long + 0.1:
             bad.append(f"the clip is only {long:g} s long")
-        if fx["zoom"] or fx["collage"]:
-            bad.append("zoom and collage are for photos only")
+        if fx["zoom"] or fx["collage"] or fx["horizon"]:
+            bad.append("zoom, collage and horizon are for photos only")
     r["frames"] = round((r["end"] - r["start"]) / fx["speed"] * fps)
     r["cross"] = 0 if first else max(2, round(sec * fps))
     title, _, sub = r["caption"].partition("|")

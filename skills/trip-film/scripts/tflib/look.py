@@ -10,6 +10,7 @@ A line may span several photos when they show the same; then each photo gets tha
 """
 import re
 
+from . import level
 from .project import Project, TfError, read_tsv, write_tsv
 
 QUALITY = {"good", "soft", "dark", "tilted", "obstructed", "duplicate"}
@@ -90,7 +91,7 @@ def run(pr: Project) -> dict:
                 w, h = int(m["width"] or 0), int(m["height"] or 0)
                 shots.append(r | {"file": file, "kind": m["kind"], "date": m["date"], "from": f"{a:g}", "to": f"{z:g}",
                                   "calm": " ".join(f"{x:g}-{y:g}" for x, y in sorted(calm.get(file, [])) if x < z and y > a),
-                                  "shape": "panorama" if w >= 1.9 * h > 0 and m["kind"] == "photo" else
+                                  "shape": "panorama" if level.panorama(w, h) and m["kind"] == "photo" else
                                   "upright" if h > w else "", "lat": m["lat"], "lon": m["lon"]})
     if not todo and not wrong:
         shots.sort(key=lambda s: (s["date"] or "9999", s["file"], float(s["from"])))

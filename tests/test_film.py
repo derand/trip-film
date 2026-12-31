@@ -8,10 +8,11 @@ import tempfile
 import unittest
 
 import numpy as np
+from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_prep import clip, jpg, tf  # noqa: E402  (sets the path to the skill too)
-from tflib import caption, edl, ff, film, shots, sound, verify  # noqa: E402
+from tflib import caption, edl, ff, film, level, shots, sound, verify  # noqa: E402
 from tflib.project import Project, read_tsv  # noqa: E402
 
 HEAD = "\t".join(edl.COLS)
@@ -109,12 +110,52 @@ class Film(unittest.TestCase):
         # rows 3-4 without their outer transitions: 96 - 24 ... up to row 5
         self.assertEqual(ff.frames(self.root / "drafts/rows-3-4.mp4"), self.rows[4]["at"] - (self.rows[2]["at"] + self.rows[2]["cross"]))
 
+    def test_horizon(self):
+        self.assertIn("points", tf("horizon", self.root, "phone/pano.jpg"))
+        self.assertIn("horizon=0.1,0.5|0.9,0.55", tf("horizon", self.root, "phone/pano.jpg", "0.1,0.5|0.9,0.55"))
+        path = self.root / "edl.tsv"
+        try:
+            path.write_text(HEAD + "\nphone/pano.jpg\t0\t3" + "\t" * 6 + "horizon=0.1,0.5|0.9,0.55\n", encoding="utf-8")
+            tf("render", self.root, "--size", "640x360", "--only", "1")
+            path.write_text(HEAD + "\nphone/one.jpg\t0\t3" + "\t" * 6 + "horizon=0.1,0.5|0.9,0.55\n", encoding="utf-8")
+            self.assertIn("panoramas only", " ".join(edl.load(Project.open(str(self.root)))[1]))
+        finally:
+            path.write_text(HEAD + "\n" + ROWS, encoding="utf-8")
+        self.assertEqual(ff.frames(self.root / "drafts/rows-1.mp4"), 90)
+        self.assertFalse(list((self.root / "cache").rglob("*.level.jpg")))
+
     def test_final_from_originals(self):
         tf("render", self.root, "--final", "--size", "640x360", "--only", "1-2")
         out = self.root / "final/rows-1-2.mp4"
         self.assertEqual(ff.frames(out), self.rows[2]["at"])
         v = ff.probe(out, "-show_entries", "stream=color_space,color_range,color_primaries,pix_fmt")["streams"][0]
         self.assertEqual((v["color_space"], v["color_range"], v["pix_fmt"]), ("bt709", "tv", "yuv420p"))
+
+
+class Horizon(unittest.TestCase):
+    def test_wave_becomes_level_and_posts_stay_upright(self):
+        w, h = 3000, 700
+        x = np.arange(w)
+        sea = 0.5 + 0.06 * np.sin(x / w * 5)
+        a = np.full((h, w), 200, np.uint8)
+        a[np.arange(h)[:, None] >= (sea * h)[None]] = 40
+        a[:, 1500:1510] = 120
+        pts = [(u, 0.5 + 0.06 * np.sin(u * 5)) for u in np.linspace(0.05, 0.95, 7)]
+        with tempfile.TemporaryDirectory() as t:
+            Image.fromarray(a).convert("RGB").save(p := pathlib.Path(t, "a.png"))
+            out = np.asarray(level.straighten(p, level.points("|".join(f"{u:.4f},{v:.4f}" for u, v in pts))).convert("L"))
+        self.assertEqual(out.shape[1], w)
+        self.assertGreater(out.shape[0], h * 0.85)
+        edge = (np.delete(out, np.s_[1490:1520], 1) < 120).argmax(0)
+        self.assertLess(np.ptp(edge), h * 0.01)  # it was 0.1
+        self.assertLess(abs(out[:, 1502:1508].astype(int) - 120).max(), 3)
+        self.assertGreater(out[[0, -1]].min(), 30)  # no empty corners
+
+    def test_points(self):
+        self.assertEqual(edl.effects("horizon=0.9,0.5|0.1,0.4")["horizon"], [(0.1, 0.4), (0.9, 0.5)])
+        for bad in ("0.1,0.4", "0.1,0.4|0.1,0.5", "0,0.1|1,0.9", "0.1|0.5,0.5", "x", "0.1,0.4|2,0.4"):
+            with self.assertRaises(ValueError, msg=bad):
+                edl.effects("horizon=" + bad)
 
 
 class Colours(unittest.TestCase):

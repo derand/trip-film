@@ -11,6 +11,7 @@
   tf.py roads <project> [--yes]            real roads for the maps; says what it would send, --yes after the user agreed
   tf.py stats <project>                    numbers of the trip for the closing picture, and how to write it
   tf.py horizon <project> <photo> [<points>]  a panorama with a ruler, or made level along these points of its horizon
+  tf.py music <project>                    tracks to choose from, or how the plan music.tsv falls onto the film
   tf.py check <project>                    errors and remarks about the edit list, chapters and their lengths
   tf.py transitions                        names for the transition column of the edit list
   tf.py render <project> [--final]         a 480p draft, or the film in 1080p; --only 5-9 makes only these rows
@@ -59,7 +60,7 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--jobs", type=int, default=0, help="files at a time; default: about half of the processor")
 
     for name, about in (("look", "the shot log"), ("check", "check the edit list"), ("tidy", "delete rendered parts"),
-                        ("stats", "numbers for the closing picture")):
+                        ("stats", "numbers for the closing picture"), ("music", "music under the film")):
         sub.add_parser(name, help=about).add_argument("project")
     c = sub.add_parser("places", help="the stops of the trip")
     c.add_argument("project")
@@ -83,7 +84,7 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--final", action="store_true", help="from the originals in 1080p")
     c.add_argument("--only", default="", metavar="A-B", help="only these rows of the edit list")
     c.add_argument("--size", default="", help="e.g. 1920x1080")
-    c.add_argument("--music", default="", help="a finished music track, laid under the film from its start")
+    c.add_argument("--music", default="", help="one track for the whole film instead of music.tsv, or none")
     c.add_argument("--music-level", type=float, default=None)
     c.add_argument("--jobs", type=int, default=0)
 
@@ -148,6 +149,10 @@ def main() -> int:
         if a.cmd == "stats":
             from tflib import maps
             print(maps.stats_text(pr))
+            return 0
+        if a.cmd == "music":
+            from tflib import music
+            print(music.text(pr))
             return 0
         if a.cmd == "roads":
             from tflib import geo

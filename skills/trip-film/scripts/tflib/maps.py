@@ -491,6 +491,7 @@ def facts(pr: Project) -> dict[str, float]:
 
 def numbers(pr: Project) -> list[tuple[str, str]]:
     """stats.tsv: value, label; value may be km, and credit for a small line below. Checked."""
+    from . import music  # it needs the edit list, which needs this module
     path = pr.root / "stats.tsv"
     if not path.is_file():
         raise TfError("there is no stats.tsv; see: tf.py stats")
@@ -502,6 +503,7 @@ def numbers(pr: Project) -> list[tuple[str, str]]:
             if not tab or not v or not label:
                 raise TfError(f"stats.tsv, line {n}: write a value, a tab and a label")
             out.append((number(geo.route(pr)["km"]) if v == "km" else v, label))
+    out += [("credit", c) for c in music.credits(pr) if ("credit", c) not in out]
     if not 1 <= sum(v != "credit" for v, _ in out) <= 6 or sum(v == "credit" for v, _ in out) > 4:
         raise TfError("stats.tsv: 1 to 6 numbers and at most 4 credits fit on the picture")
     return out
@@ -512,7 +514,8 @@ def stats_text(pr: Project) -> str:
 
 For the closing picture write {pr.root / 'stats.tsv'}, one line per number: value, tab, label in the language of the film
 and in the right form for that number. 3 to 5 numbers that tell something about this trip are best; the value km is
-filled in by itself. A line 'credit', tab, text gives a small line below, for example the author of the music.
+filled in by itself. The credits of music.tsv stand below by themselves; a line
+'credit', tab, text adds one more.
 Then add the row 'stats' to edl.tsv with 0 and 10 seconds; its caption (title|subtitle) becomes the headline."""
 
 

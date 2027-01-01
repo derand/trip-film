@@ -24,7 +24,8 @@ video editing or the terminal.
 | Automatic check of the result: lost frames, black or frozen picture, silence, loudness | works |
 | Animated maps: flights, the route along real roads, a small map in the corner | works; tried on an island country, a city and Tuscany |
 | Closing picture: the route and the numbers of the trip | works |
-| Help with finding and fitting music | planned |
+| Fitting music: a track for each part of the film, cut or repeated in time with the beat and the harmony, equal loudness, credits on the closing picture | works |
+| Help with finding free music | planned |
 | `SKILL.md`, the instructions for agents | planned |
 | Voice-over | later |
 

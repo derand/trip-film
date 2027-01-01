@@ -14,6 +14,7 @@ import shutil
 from concurrent.futures import ProcessPoolExecutor
 
 from . import caption, edl, ff, jobs, maps, shots, sound
+from . import music as tunes
 from .project import Project, TfError, read_tsv, write_text, write_tsv
 
 VERSION = "2"  # part of every cache key: raise it when the same edit list gives another picture
@@ -175,6 +176,7 @@ def run(pr: Project, final: bool, only: str = "", size: str = "", music: str = "
         raise TfError(f"size must look like 1920x1080, not '{size}'")
     film = int(w), int(h)
     first, last = choose(only, len(rows))
+    sections = [] if music == "none" else tunes.plan(pr, rows, music)  # a mistake there is said before the long work
     cache = pr.root / "cache" / f"{w}x{h}{'' if final else '-draft'}"
     cache.mkdir(parents=True, exist_ok=True)
     need = total / fps / 60 * (0.6 if final else 0.1) * film[0] * film[1] / (1920 * 1080 if final else 854 * 480) + 1
@@ -278,12 +280,9 @@ def run(pr: Project, final: bool, only: str = "", size: str = "", music: str = "
     # 4. sound, and everything into one file
     print("sound and assembly", flush=True)
     track = None
-    if music:
-        m = pathlib.Path(music).expanduser().resolve()
-        if not m.is_file():
-            raise TfError(f"no such music file: {m}")
-        track = cache / f"music-{key(str(m), m.stat().st_mtime_ns)}.wav"
-        made(track, lambda tmp: ff.ffmpeg("-i", str(m), "-map", "0:a:0", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(tmp)))
+    if sections:
+        track = cache / f"music-{key(tunes.VERSION, total, fps, [(str(s['file']), s['file'].stat().st_mtime_ns, s['at'], s['start'], s['seam']) for s in sections])}.wav"
+        made(track, lambda tmp: print(tunes.build(sections, total, fps, tmp), flush=True))
     for r in rows:
         if r["wav"] and not r["wav"].exists():
             r["wav"] = None

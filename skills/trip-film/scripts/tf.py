@@ -11,6 +11,7 @@
   tf.py roads <project> [--yes]            real roads for the maps; says what it would send, --yes after the user agreed
   tf.py stats <project>                    numbers of the trip for the closing picture, and how to write it
   tf.py horizon <project> <photo> [<points>]  a panorama with a ruler, or made level along these points of its horizon
+  tf.py findmusic <project> "<words>, <words>" [--yes]   free music (CC BY, CC0) in open catalogues; --get 2,5 downloads
   tf.py music <project>                    tracks to choose from, or how the plan music.tsv falls onto the film
   tf.py check <project>                    errors and remarks about the edit list, chapters and their lengths
   tf.py transitions                        names for the transition column of the edit list
@@ -69,6 +70,11 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("project")
     c.add_argument("--yes", action="store_true", help="the user agreed to ask the OpenStreetMap server")
     c.add_argument("--file", default="", help="an answer of the server saved before; nothing is sent")
+    c = sub.add_parser("findmusic", help="search for free music")
+    c.add_argument("project")
+    c.add_argument("words", nargs="?", default="", help="in English, e.g. 'bouzouki, calm guitar': every part is searched by itself")
+    c.add_argument("--get", default="", metavar="2,5", help="download these numbers of the last search")
+    c.add_argument("--yes", action="store_true", help="the user agreed to ask the websites")
     c = sub.add_parser("horizon", help="make the horizon of a panorama level")
     c.add_argument("project")
     c.add_argument("photo", help="as in shots.tsv")
@@ -149,6 +155,10 @@ def main() -> int:
         if a.cmd == "stats":
             from tflib import maps
             print(maps.stats_text(pr))
+            return 0
+        if a.cmd == "findmusic":
+            from tflib import findmusic
+            print(findmusic.run(pr, a.words, a.get, a.yes))
             return 0
         if a.cmd == "music":
             from tflib import music

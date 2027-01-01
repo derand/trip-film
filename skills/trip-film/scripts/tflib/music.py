@@ -334,5 +334,5 @@ def text(pr: Project) -> str:
         a = analyse(p)
         out.append(f"  {p.name}: {edl.stamp(a['seconds'])}, " + (f"{60 / a['period']:.0f} beats a minute, " if a["period"] else "") + f"{a['lufs']:.0f} LUFS")
     if not files:
-        out = [f"There is no music yet: put tracks into {folder}"]
+        out = [f"There is no music yet: put the user's own tracks into {folder}, or search: tf.py findmusic"]
     return "\n".join(out + ["", "chapters:", edl.report(pr, rows, [], []), "", f"Then write {pr.root / 'music.tsv'}.", "", __doc__.strip()])

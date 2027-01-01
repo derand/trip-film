@@ -25,7 +25,7 @@ video editing or the terminal.
 | Animated maps: flights, the route along real roads, a small map in the corner | works; tried on an island country, a city and Tuscany |
 | Closing picture: the route and the numbers of the trip | works |
 | Fitting music: a track for each part of the film, cut or repeated in time with the beat and the harmony, equal loudness, credits on the closing picture | works |
-| Help with finding free music | planned |
+| Finding free music (CC BY, CC0) in open catalogues, after the user agreed | works |
 | `SKILL.md`, the instructions for agents | planned |
 | Voice-over | later |
 

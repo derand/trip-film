@@ -27,7 +27,7 @@ TRAIL, LEG, PIN, INK, CASE = (255, 255, 255), (255, 134, 38), (255, 110, 34), (1
 SHOWN = {"motorway": 2400, "trunk": 1200, "primary": 700, "secondary": 260, "tertiary": 120, "unclassified": 45,
          "residential": 16, "living_street": 16, "track": 22, "path": 12}
 WIDE = {"motorway": 2.4, "trunk": 2.2, "primary": 1.8, "secondary": 1.4, "track": 0.8, "path": 0.7}
-VERSION = 7  # part of the cache keys: raise it when the same map looks different
+VERSION = 8  # part of the cache keys: raise it when the same map looks different
 S = 2  # drawn twice as large, for smooth edges
 CARD = (0.25, 0.33)  # share of the film's width and height
 OSM = "© OpenStreetMap contributors"
@@ -251,11 +251,16 @@ class Trip:
         x, y = (lo + hi) / 2
         return x, y, min(max((hi[1] - lo[1]) * room, (hi[0] - lo[0]) * room / ratio, self.least(y)), 4.5)
 
-    def region(self, place: int, ratio: float) -> tuple[float, float, float] | None:
-        """All stops of the region a place lies in, and the whole island when it is not much larger; None for a lone place."""
+    def region(self, place: int, ratio: float, ways: bool = False) -> tuple[float, float, float] | None:
+        """All stops of the region a place lies in, and the whole island when it is not much larger; None for a lone place.
+        ways: also the roads between these stops, which may lead far around."""
         here = self.by[place]["at"]
         g = next(g for g in geo.groups([s["at"] for s in self.stops]) if any(self.stops[i]["at"] == here for i in g))
         pts, p = np.array([self.at(self.stops[i]["place"]) for i in g]), self.at(place)
+        if ways:
+            pins = [self.pins[self.stops[i]["place"]] for i in g]
+            pts = np.vstack([pts] + [q for i, j, a, b in zip(g, g[1:], pins, pins[1:]) if j == i + 1
+                                     for kind, q in self.pieces(a, b) if kind != "air"])
         view = self.fit(pts, ratio)
         shapes, corners, hole = world()["land"]
         for t in (-2 * math.pi, 0, 2 * math.pi):
@@ -274,6 +279,14 @@ class Trip:
         whole = self.fit(np.array([self.at(self.stops[i]["place"]) for i in g]), ratio)[2]
         alone = 500 / 6371 * math.cosh(y) if len(g) == 1 and len(self.stops) > 1 else 0  # show the country around it
         return x, y, max(whole * 0.45, self.least(y), alone)
+
+    def seen(self, spec: str, ratio: float) -> float:
+        """How long the way of a map looks, as a share of the picture's height; 1 when it surely shows."""
+        a, b, one = choose([s["place"] for s in self.stops], spec)
+        if not one or a == b or geo.km(self.by[a]["at"], self.by[b]["at"]) > geo.FAR:
+            return 1.0
+        way = np.vstack([p for _, p in self.pieces(self.pins[a], self.pins[b])] or [self.at(b)[None]])
+        return float(np.hypot(*np.ptp(way, axis=0)) / self.near(b, ratio)[2])
 
 
 def choose(trip_places: list[int], spec: str) -> tuple[int, int, bool]:
@@ -630,7 +643,7 @@ def stats(trip: Trip, values: list[tuple[str, str]], title: str, sub: str, n: in
     w, h, u, dur = pic.w, pic.h, pic.u, n / fps
     group = max(geo.groups([s["at"] for s in trip.stops]), key=len)  # the region most of the trip was in
     here = [trip.stops[i]["place"] for i in group]
-    v = trip.region(here[0], 0.6 * w / h) or trip.near(here[0], 0.6 * w / h)
+    v = trip.region(here[0], 0.6 * w / h, ways=True) or trip.near(here[0], 0.6 * w / h)
     v = v[0] + v[2] * 0.92 * w / h * 0.17, v[1], v[2] * 0.92  # the region stands in the left part
     ends = [trip.pins[p] for p in here]
     now = trip.pieces(min(ends), max(ends))

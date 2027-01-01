@@ -43,6 +43,9 @@ stats	0	10	End			black	Madeira|May 2023
   then the `stats` picture.
 - A chapter needs a beginning (where are we: a wide view and a caption), something that happens, and a detail. A place
   with two weak shots is no chapter: make it part of the next one or leave it out.
+- Places with different names on the map stay apart in the film too. When a chapter goes from one to the next (an observatory,
+  then a school), the first shot of the next place gets its own caption, and all shots of a place stand together;
+  otherwise the viewer takes the two for one place. A small map is not needed for that, see [maps.md](maps.md).
 - People make it *their* film. Find everybody who was along, show them in several places, and choose pictures they
   would like of themselves.
 - A film is good because of what is left out. Take scores 4 and 5 first, 3 only to tell the story. Too long? Remove

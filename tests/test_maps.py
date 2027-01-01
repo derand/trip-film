@@ -124,6 +124,19 @@ class Places(unittest.TestCase):
         self.assertIn("relation[natural=water](", geo.query(b))
         self.assertNotIn("water", geo.query((30, 20, 34, 26)))
 
+    def test_closing_map_holds_the_detours(self):
+        write_tsv(self.pr.root / "places.tsv", geo.COLS, [{"place": 1, "name": "A", "lat": 48.40, "lon": 10.20},
+                                                          {"place": 2, "name": "B", "lat": 48.40, "lon": 10.26}])
+        saved = pathlib.Path(self.tmp.name, "osm.json")
+        saved.write_bytes(osm(("primary", [(48.40, 10.20), (48.47, 10.20), (48.47, 10.26), (48.40, 10.26)]),
+                              ("residential", [(48.40, 10.20), (48.401, 10.20)])))
+        geo.roads(self.pr, file=str(saved))
+        trip = maps.Trip(self.pr)
+        north = maps.merc(10.2, 48.47)[1]
+        top = lambda v: v[1] + v[2] / 2
+        self.assertLess(top(trip.region(1, 1.07)), north)
+        self.assertGreater(top(trip.region(1, 1.07, ways=True)), north)
+
     def test_places_by_hand(self):
         write_tsv(self.pr.root / "places.tsv", geo.COLS, [{"place": 1, "name": "A", "lat": -17, "lon": 178},
                                                          {"place": 2, "name": "B", "lat": -18, "lon": -179}])
@@ -276,6 +289,15 @@ class InTheFilm(unittest.TestCase):
             for bad, why in (("map:3\t0\t5", "no visible place 3"), ("map:\t0\t5", "map row is"), ("map:all\t0\t2", "at least 4 s")):
                 e.write_text(head + bad + "\t" * 6 + "\n", encoding="utf-8")
                 self.assertIn(why, " ".join(edl.load(Project.open(str(root)))[1]))
+            write_tsv(root / "places.tsv", geo.COLS, [{"place": n, "name": n, "lat": 35.3, "lon": lon}
+                                                     for n, lon in ((1, 25.1), (2, 25.7), (3, 25.73))])
+            rows = "a.jpg\t0\t7" + "\t" * 6 + "map=2\n" + "b.jpg\t0\t7" + "\t" * 6 + "{}\n"
+            for second, said in (("", []), ("map=2", ["after the map before"]), ("map=3", ["side by side", "after the map before"])):
+                e.write_text(head + rows.format(second), encoding="utf-8")
+                remarks = [x for x in edl.load(Project.open(str(root)))[2] if "small map" in x]
+                self.assertEqual(len(remarks), len(said), remarks)
+                for x, y in zip(remarks, said):
+                    self.assertIn(y, x)
             e.write_text(head + "a.jpg\t0\t3" + "\t" * 6 + "map=2\n", encoding="utf-8")
             self.assertIn("too short for its small map", " ".join(edl.load(Project.open(str(root)))[1]))
 

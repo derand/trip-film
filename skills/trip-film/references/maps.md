@@ -27,7 +27,8 @@ In the edit list:
 | `map=3` in `fx` | a small map in the corner over the first shot of place 3 |
 
 A full map at the beginning and for a big jump, small ones for other new places, at most one in about 20 seconds. A trip
-inside one town needs one map.
+inside one town needs one map. A small map must show a *way*: when the place before lies so close that the two dots stand side
+by side, it only confuses; then a caption is enough. `tf check` remarks on both.
 
 **Closing picture.** `tf stats <project>` prints facts and explains `stats.tsv`. Take 3 to 5 numbers that tell something about
 *this* trip (days, kilometres, nights in the mountains, ferries), each label in the right grammatical form. Count only what the

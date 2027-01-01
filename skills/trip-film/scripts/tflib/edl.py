@@ -31,6 +31,9 @@ from .project import Project, TfError, read_tsv
 COLS = ["clip", "start", "end", "chapter", "note", "sound", "transition", "caption", "fx"]
 HEARD = 0.4  # a clip sound of this level is listened to, so a cut voice would be noticed
 CROSS_S, BLACK_S, CAPTION_S, CARD_S, CARD_LEAST_S = 1.0, 1.6, 5.0, 7.0, 4.0
+MAP_EVERY_S = 20  # a small map sooner after the map before is one too many
+WAY_SEEN = 0.25  # of the small map's height: a shorter way looks like two dots side by side
+CARD_SHAPE = maps.CARD[0] / maps.CARD[1] * 16 / 9
 EXPR = pathlib.Path(__file__).resolve().parents[2] / "assets/xfade-easing"
 GL, EASE = "transitions-yuv420p.txt", "easings.txt"
 
@@ -249,7 +252,25 @@ def load(pr: Project) -> tuple[list[dict], list[str], list[str]]:
             bad.append(f"row {r['row']} ({r['clip']}): too short for its small map, it needs {(need / fps) + CARD_LEAST_S:.1f} s")
         r["at"] = at - r["cross"]  # when the row starts in the film, in frames
         at = r["at"] + r["frames"]
+    if not bad:
+        remarks += small_maps(pr, rows)
     return rows, bad, remarks
+
+
+def small_maps(pr: Project, rows: list[dict]) -> list[str]:
+    """Small maps that confuse: the way on them is too short to be seen, or the last map was a moment ago."""
+    out, last, trip, fps = [], None, None, pr.conf["fps"]
+    for r in rows:
+        whole = r["clip"].startswith("map:")
+        if r["fx"]["map"]:
+            trip = trip or maps.Trip(pr)
+            if trip.seen(r["fx"]["map"], CARD_SHAPE) < WAY_SEEN:
+                out.append(f"row {r['row']}: on its small map the two places lie side by side and no way is seen; leave the map out, a caption is enough")
+            if last is not None and (r["at"] - last) / fps < MAP_EVERY_S:
+                out.append(f"row {r['row']}: a small map {(r['at'] - last) / fps:.0f} s after the map before; keep one of them")
+        if whole or r["fx"]["map"]:
+            last = r["at"] + (r["frames"] if whole else 0)
+    return out
 
 
 def length(rows: list[dict]) -> int:

@@ -1,4 +1,4 @@
-"""Where the trip went: places from the positions in the media, roads of the region, the route along them.
+"""Where the trip went: places from the positions in the media, roads and water of the region, the route.
 
 places.tsv, one row per stop in the order of the trip; the agent fills in the names and may add, move or delete rows:
   place     number, used in the edit list (map:3)
@@ -7,6 +7,8 @@ places.tsv, one row per stop in the order of the trip; the agent fills in the na
   from, to  time of the first and the last file here; empty for a row written by hand
   files     how many
   hide      yes: not on any map and not part of the route (home, a hotel, a friend's house)
+  how       how they came here from the place before: empty or road: along roads; walk: also on tracks and paths, and
+            straight where those make a long detour; straight: a plain line (boat, train, across the fields)
 
 Only 'roads' uses the network, and only after the user agreed: it sends the corners of the region, rounded outwards to
 a tenth of a degree (about 10 km), to a public OpenStreetMap server. No file, name, time or exact position is sent.
@@ -24,12 +26,15 @@ from datetime import datetime
 
 from .project import Project, TfError, read_tsv, write_text, write_tsv
 
-COLS = ["place", "name", "lat", "lon", "from", "to", "files", "hide"]
+COLS = ["place", "name", "lat", "lon", "from", "to", "files", "hide", "how"]
 SERVER = "https://overpass-api.de/api/interpreter"
 # road classes with the price of a kilometre on each: a route prefers the main road a little
 COST = {"motorway": 1.0, "trunk": 1.0, "primary": 1.0, "secondary": 1.05, "tertiary": 1.1, "unclassified": 1.2,
         "residential": 1.35, "living_street": 1.5}
 CLASSES = list(COST)
+PATHS = {"track": 1.0, "path": 1.0}  # only for walks, and only in small regions; motorways are not for walking
+WALK_DETOUR = 1.6  # a walk longer than this many times the straight line went across the fields
+WATER_KM2, PONDS_KM2 = 12.0, 1.5  # thousand km²: up to here the map gets real water; up to here also small ponds and paths
 # area of the region in thousands of km² -> how many classes: about 10 to 40 MB on the way whatever the size
 DETAIL = [(1.5, 8), (12, 6), (45, 5), (120, 4), (500, 3), (1500, 2)]
 FAR = 250.0  # km: a longer way between regions is a flight
@@ -119,6 +124,9 @@ def places(pr: Project) -> list[dict]:
         except ValueError:
             raise TfError(f"places.tsv, line {n}: every row needs its own number in 'place', and lat and lon in degrees") from None
         seen.add(r["place"])
+        r["how"] = r["how"].lower() or "road"
+        if r["how"] not in ("road", "walk", "straight"):
+            raise TfError(f"places.tsv, line {n}: 'how' is road, walk or straight")
         if r["hide"].lower() not in ("yes", "y", "1", "true"):
             out.append(r)
     if not out:
@@ -145,17 +153,29 @@ def regions(pr: Project) -> list[dict]:
     return out
 
 
+def area(b: tuple) -> float:
+    """thousands of km²"""
+    return km((b[0], b[1]), (b[2], b[1])) * km(((b[0] + b[2]) / 2, b[1]), ((b[0] + b[2]) / 2, b[3])) / 1000
+
+
 def classes(b: tuple) -> list[str]:
-    area = km((b[0], b[1]), (b[2], b[1])) * km(((b[0] + b[2]) / 2, b[1]), ((b[0] + b[2]) / 2, b[3])) / 1000
-    return CLASSES[:next((n for most, n in DETAIL if area <= most), 0)]
+    return CLASSES[:next((n for most, n in DETAIL if area(b) <= most), 0)]
 
 
 def query(b: tuple) -> str:
     west, east = ((x + 180) % 360 - 180 for x in (b[1], b[3]))
     parts = [(west, east)] if west < east else [(west, 180), (-180, east)]
-    kinds = "|".join(classes(b))
-    return "[out:json][timeout:170];(" + "".join(
-        f'way[highway~"^({kinds})(_link)?$"]({b[0]:.1f},{x:.1f},{b[2]:.1f},{y:.1f});' for x, y in parts) + ");out tags geom qt;"
+    small, kinds = area(b) <= PONDS_KM2, "|".join(classes(b))
+    ways, rels = [f'[highway~"^({kinds})(_link)?$"]'], []
+    if small:
+        ways.append(f'[highway~"^({"|".join(PATHS)})$"]')
+    if area(b) <= WATER_KM2:
+        name = "" if small else "[name]"
+        ways += ["[natural=coastline]", '[waterway~"^(river|canal)$"]', f"[natural=water]{name}"]
+        rels = [f"[natural=water]{name}"]
+    each = lambda kind, tags: "".join(f"{kind}{t}({b[0]:.1f},{x:.1f},{b[2]:.1f},{y:.1f});" for t in tags for x, y in parts)
+    return ("[out:json][timeout:170];(" + each("way", ways) + ");out tags geom qt;"
+            + (f"({each('relation', rels)});out geom qt;" if rels else ""))
 
 
 def cache(pr: Project, b: tuple) -> pathlib.Path:
@@ -193,18 +213,64 @@ def compact(data: bytes) -> dict[str, list]:
         raise TfError("the road server sent something that is not map data; try again later") from None
     if "remark" in found and "error" in found["remark"]:
         raise TfError(f"the road server gave up: {found['remark'][:200]}")
-    out: dict[str, list] = {}
+    out: dict[str, list] = {"coast": [], "river": [], "water": [], "hole": []}
+    line = lambda w: [(round(g["lon"] * 1e5), round(g["lat"] * 1e5)) for g in w.get("geometry") or [] if g]
     for w in found.get("elements", []):
-        kind = w.get("tags", {}).get("highway", "").removesuffix("_link")
-        line = [(round(g["lon"] * 1e5), round(g["lat"] * 1e5)) for g in w.get("geometry", []) if g]
-        if kind in COST and len(line) > 1:
-            out.setdefault(kind, []).append(line)
+        tags = w.get("tags", {})
+        kind = tags.get("highway", "").removesuffix("_link")
+        if w.get("type") == "relation":
+            for role, to in (("outer", "water"), ("inner", "hole")):
+                parts = [line(m) for m in w.get("members", []) if m.get("type") == "way" and (m.get("role") or "outer") == role]
+                out[to] += [sparse(r) for r in chained([p for p in parts if len(p) > 1]) if r[0] == r[-1] and len(r) > 3]
+            continue
+        p = line(w)
+        if len(p) < 2:
+            continue
+        if kind in COST or kind in PATHS:
+            out.setdefault(kind, []).append(p)
+        elif tags.get("natural") == "coastline":
+            out["coast"].append(p)
+        elif tags.get("natural") == "water":
+            if p[0] == p[-1] and len(p) > 3:
+                out["water"].append(sparse(p))
+        elif tags.get("waterway") and tags.get("tunnel", "no") == "no":
+            out["river"].append(p)
+    return out
+
+
+def sparse(p: list, least: int = 12) -> list:
+    """A shore without the points that are less than about 10 m from the one before."""
+    out = [p[0]]
+    for q in p[1:-1]:
+        if abs(q[0] - out[-1][0]) + abs(q[1] - out[-1][1]) >= least:
+            out.append(q)
+    return [*out, p[-1]]
+
+
+def chained(ways: list) -> list[list]:
+    """Pieces that continue each other become one line; the first piece keeps its direction."""
+    ends: dict[tuple, list[int]] = {}
+    ways = [[tuple(p) for p in w] for w in ways]
+    for i, w in enumerate(ways):
+        ends.setdefault(w[0], []).append(i)
+        ends.setdefault(w[-1], []).append(i)
+    used, out = [False] * len(ways), []
+    for i, w in enumerate(ways):
+        if used[i]:
+            continue
+        used[i], one = True, list(w)
+        for _ in range(2):  # to one side, then to the other
+            while (j := next((j for j in ends[one[-1]] if not used[j]), None)) is not None:
+                used[j] = True
+                one += (ways[j] if ways[j][0] == one[-1] else ways[j][::-1])[1:]
+            one.reverse()
+        out.append(one)
     return out
 
 
 def roads(pr: Project, agreed: bool = False, file: str = "") -> str:
     todo = [r for r in regions(pr) if r["file"] or classes(r["ask"])]
-    left = [r["ask"] for r in todo if not r["file"]]
+    left = [r["ask"] for r in todo if not r["file"] or (area(r["ask"]) <= WATER_KM2 and "water" not in saved(r["file"]))]
     if not todo:
         return "no roads are needed: the places are single or too far apart; the map draws straight lines"
     if left and file:
@@ -212,14 +278,18 @@ def roads(pr: Project, agreed: bool = False, file: str = "") -> str:
             raise TfError("--file works for one region")
         write_roads(cache(pr, left[0]), compact(pathlib.Path(file).read_bytes()))
     elif left and not agreed:
-        return ("the map can show real roads. This would be sent to overpass-api.de (OpenStreetMap), once:\n"
+        return ("the map can show real roads, rivers and lakes. This would be sent to overpass-api.de (OpenStreetMap), once:\n"
                 + "\n".join(f"  the rectangle {b[0]:.1f}..{b[2]:.1f} N, {b[1]:.1f}..{b[3]:.1f} E" for b in left)
                 + "\nand, as with every website, the internet address. No photos, names, times or exact positions.\n"
                   "ask the user; when they agree run the same command with --yes; without roads the route is drawn in straight lines")
     else:
         for b in left:
-            print(f"roads {b[0]:.1f}..{b[2]:.1f} N, {b[1]:.1f}..{b[3]:.1f} E: {', '.join(classes(b))}", flush=True)
-            write_roads(cache(pr, b), compact(fetch(query(b))))
+            print(f"{'roads and water' if area(b) <= WATER_KM2 else 'roads'} {b[0]:.1f}..{b[2]:.1f} N, {b[1]:.1f}..{b[3]:.1f} E: {', '.join(classes(b))}", flush=True)
+            new = cache(pr, b)
+            write_roads(new, compact(fetch(query(b))))
+            for r in todo:  # roads from a version that did not know water
+                if r["ask"] == b and r["file"] and r["file"] != new:
+                    r["file"].unlink()
     r = route(pr)
     how = [k for _, _, k in r["legs"]]
     return (f"route: {r['km']:.0f} km on the ground, {how.count('road')} parts along roads, {how.count('line')} straight, "
@@ -233,14 +303,29 @@ def write_roads(path: pathlib.Path, lines: dict) -> None:
     tmp.replace(path)
 
 
+def saved(file: pathlib.Path) -> dict[str, list]:
+    try:
+        return json.loads(gzip.decompress(file.read_bytes()))
+    except (OSError, ValueError, EOFError) as e:
+        raise TfError(f"the saved roads are damaged ({e}); delete the folder {file.parent} and run roads again") from None
+
+
 def load_roads(pr: Project) -> dict[str, list]:
     out: dict[str, list] = {}
-    try:
-        for file in sorted({r["file"] for r in regions(pr) if r["file"]}):
-            for k, v in json.loads(gzip.decompress(file.read_bytes())).items():
+    for file in sorted({r["file"] for r in regions(pr) if r["file"]}):
+        for k, v in saved(file).items():
+            if k in COST or k in PATHS:
                 out.setdefault(k, []).extend(v)
-    except (OSError, ValueError, EOFError) as e:
-        raise TfError(f"the saved roads are damaged ({e}); delete the folder {pr.root / 'map'} and run roads again") from None
+    return out
+
+
+def load_water(pr: Project) -> list[dict]:
+    """For every region with real water: 'box' (south, west, north, east) and its coast, river, water and hole lines."""
+    out = []
+    for file in sorted({r["file"] for r in regions(pr) if r["file"]}):
+        d = saved(file)
+        if "water" in d:
+            out.append({"box": tuple(float(x) for x in file.name[:-8].split("_")[1:])} | {k: d[k] for k in ("coast", "river", "water", "hole")})
     return out
 
 
@@ -248,14 +333,14 @@ def load_roads(pr: Project) -> dict[str, list]:
 class Net:
     CELL = 2000  # 1/100000 degree
 
-    def __init__(self, lines: dict[str, list]):
+    def __init__(self, lines: dict[str, list], cost: dict[str, float] = COST):
         self.near: dict[tuple, list] = {}
         self.next: dict[tuple, list] = {}
-        for kind, ways in lines.items():
-            for w in ways:
+        for kind, price in cost.items():
+            for w in lines.get(kind, []):
                 for a, b in zip(w, w[1:]):
                     a, b = tuple(a), tuple(b)
-                    d = self.dist(a, b) * COST[kind]
+                    d = self.dist(a, b) * price
                     self.next.setdefault(a, []).append((b, d))
                     self.next.setdefault(b, []).append((a, d))
         # only the largest connected part: from a lone piece of road there is no way anywhere
@@ -323,16 +408,16 @@ def route(pr: Project) -> dict:
 
     Kept in map/route.json until the places, the media or the roads change."""
     stops, media = places(pr), points(pr) if pr.table.is_file() else []
-    saved = pr.root / "map/route.json"
-    stamp = json.dumps([[(r["place"], r["at"], r["from"], r["to"]) for r in stops], media,
-                        [r["file"].name for r in regions(pr) if r["file"]], 1])
+    kept = pr.root / "map/route.json"
+    stamp = json.dumps([[(r["place"], r["at"], r["from"], r["to"], r["how"]) for r in stops], media,
+                        [(r["file"].name, r["file"].stat().st_size) for r in regions(pr) if r["file"]], 2])
     try:
-        old = json.loads(saved.read_text(encoding="utf-8"))
+        old = json.loads(kept.read_text(encoding="utf-8"))
         if old["stamp"] == stamp:
             return old | {"pins": {int(k): v for k, v in old["pins"].items()}}
     except (OSError, ValueError, KeyError):
         pass
-    walk: list[tuple[str, float, float, int]] = []  # time, lat, lon, place whose pin this is
+    walk: list[tuple] = []  # time, lat, lon, place whose pin this is, how they came
     for r in stops:
         here = [p for p in media if r["from"] and r["from"] <= p[0] <= r["to"]] if r["from"] else []
         pin = min(range(len(here)), key=lambda i: km(here[i][1:], r["at"]), default=None)
@@ -340,9 +425,12 @@ def route(pr: Project) -> dict:
             here, pin = [(r["from"], *r["at"])], 0
         for i, p in enumerate(here):
             if i == pin or not walk or km(walk[-1][1:3], p[1:]) > 0.3:
-                walk.append((*p, r["place"] if i == pin else 0))
+                walk.append((*p, r["place"] if i == pin else 0, r["how"]))
     lines = load_roads(pr)
-    net = Net(lines) if lines else None
+    nets: dict[str, Net | None] = {"straight": None}
+    for how in {w[4] for w in walk} - {"straight"}:
+        cost = COST if how == "road" else dict.fromkeys(CLASSES[1:], 1.05) | PATHS
+        nets[how] = Net(lines, cost) if any(k in lines for k in cost) else None
     to = lambda p: (round(p[2] * 1e5), round(p[1] * 1e5))
     pts, pins, legs, total = [to(walk[0])], {}, [], 0.0
     if walk[0][3]:
@@ -350,7 +438,10 @@ def route(pr: Project) -> dict:
     for a, b in zip(walk, walk[1:]):
         far = km(a[1:3], b[1:3])
         fast = a[0] and b[0] and far > 100 and far / max(hours(a[0], b[0]), 0.01) > 160
+        net = nets[b[4]]
         way = net.way(to(a), to(b)) if net and far > 0.15 and not fast and far < 4 * FAR else None
+        if way and b[4] == "walk" and sum(Net.dist(p, q) for p, q in zip(way, way[1:])) > WALK_DETOUR * far:
+            way = None
         kind = "road" if way else "air" if fast or far > FAR else "line"
         first = len(pts) - 1
         pts += [p for p in (way or [to(a), to(b)])[1:]]
@@ -360,8 +451,8 @@ def route(pr: Project) -> dict:
         if b[3]:
             pins[b[3]] = len(pts) - 1
     out = {"stamp": stamp, "points": [[x / 1e5, y / 1e5] for x, y in pts], "pins": pins, "legs": legs, "km": round(total, 1)}
-    saved.parent.mkdir(exist_ok=True)
-    write_text(saved, json.dumps(out, separators=(",", ":")))
+    kept.parent.mkdir(exist_ok=True)
+    write_text(kept, json.dumps(out, separators=(",", ":")))
     return out
 
 

@@ -25,9 +25,9 @@ DARK = {"sea": (14, 22, 33), "shoal": (20, 31, 45), "land": (50, 60, 71), "edge"
 TRAIL, LEG, PIN, INK, CASE = (255, 255, 255), (255, 134, 38), (255, 110, 34), (12, 16, 22), (104, 80, 62)
 # a road class is drawn while the picture is less than this many km high; it fades over a factor of two
 SHOWN = {"motorway": 2400, "trunk": 1200, "primary": 700, "secondary": 260, "tertiary": 120, "unclassified": 45,
-         "residential": 16, "living_street": 16}
-WIDE = {"motorway": 2.4, "trunk": 2.2, "primary": 1.8, "secondary": 1.4}
-VERSION = 6  # part of the cache keys: raise it when the same map looks different
+         "residential": 16, "living_street": 16, "track": 22, "path": 12}
+WIDE = {"motorway": 2.4, "trunk": 2.2, "primary": 1.8, "secondary": 1.4, "track": 0.8, "path": 0.7}
+VERSION = 7  # part of the cache keys: raise it when the same map looks different
 S = 2  # drawn twice as large, for smooth edges
 CARD = (0.25, 0.33)  # share of the film's width and height
 OSM = "© OpenStreetMap contributors"
@@ -95,24 +95,105 @@ def thin(p: np.ndarray, step: float = 1.0) -> np.ndarray:
 
 def joined(ways: list) -> list[np.ndarray]:
     """Pieces of road that continue each other become one line."""
-    ends: dict[tuple, list[int]] = {}
-    ways = [[tuple(p) for p in w] for w in ways]
-    for i, w in enumerate(ways):
-        ends.setdefault(w[0], []).append(i)
-        ends.setdefault(w[-1], []).append(i)
-    used, out = [False] * len(ways), []
-    for i, w in enumerate(ways):
-        if used[i]:
+    return [merc(a[:, 0], a[:, 1]) for a in (np.array(w, float) / 1e5 for w in geo.chained(ways))]
+
+
+def inside(p: list, b: tuple) -> list[list]:
+    """The parts of a line that lie in the box (west, south, east, north)."""
+    out: list[list] = []
+    for (x0, y0), (x1, y1) in zip(p, p[1:]):
+        t0, t1 = 0.0, 1.0
+        for d, a in ((x0 - x1, x0 - b[0]), (x1 - x0, b[2] - x0), (y0 - y1, y0 - b[1]), (y1 - y0, b[3] - y0)):
+            if d == 0:
+                if a < 0:
+                    t0 = 2.0
+            elif d < 0:
+                t0 = max(t0, a / d)
+            else:
+                t1 = min(t1, a / d)
+        if t0 >= t1:
             continue
-        used[i], line = True, list(w)
-        for _ in range(2):  # to one side, then to the other
-            while (j := next((j for j in ends[line[-1]] if not used[j]), None)) is not None:
-                used[j] = True
-                line += (ways[j] if ways[j][0] == line[-1] else ways[j][::-1])[1:]
-            line.reverse()
-        a = np.array(line, float) / 1e5
-        out.append(merc(a[:, 0], a[:, 1]))
+        s, e = (x0 + (x1 - x0) * t0, y0 + (y1 - y0) * t0), (x1, y1) if t1 == 1 else (x0 + (x1 - x0) * t1, y0 + (y1 - y0) * t1)
+        if t0 == 0 and out and out[-1][-1] == s:
+            out[-1].append(e)
+        else:
+            out.append([s, e])
     return out
+
+
+def seas(coast: list, b: tuple) -> list[tuple[list, bool]] | None:
+    """Rings of sea (False) and of islands in it (True) inside the box; the land lies to the left of every coast line.
+    None when the lines do not fit together."""
+    w, s, e, n = b
+    rings, open_ = [], []
+    lines: dict = {p[0]: p for p in (tuple(map(tuple, c)) for c in coast)}  # a coast never branches and keeps its direction
+    while lines:
+        line = list(lines.pop(next(iter(lines))))
+        while line[-1] in lines:
+            line += lines.pop(line[-1])[1:]
+        open_.append(line)
+    merged: list[list] = []
+    for line in open_:  # a line may have been begun in its middle
+        for m in merged:
+            if m[0] == line[-1]:
+                m[:0] = line[:-1]
+                break
+        else:
+            merged.append(line)
+    pieces = []
+    for line in merged:
+        if line[0] == line[-1] and all(w < x < e and s < y < n for x, y in line):
+            turn = sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(line, line[1:]))
+            rings.append((line, turn > 0))
+            continue
+        cut = inside(line, b)
+        if line[0] == line[-1] and len(cut) > 1 and cut[0][0] == line[0] == cut[-1][-1]:
+            cut[0] = cut.pop() + cut[0][1:]
+        pieces += cut
+
+    def along(p) -> float | None:
+        """Where on the edge of the box, clockwise from its north-west corner, 0..4."""
+        x, y, near = (p[0] - w) / (e - w), (p[1] - s) / (n - s), 1e-6
+        return (x if y > 1 - near else 2 - y if x > 1 - near else 3 - x if y < near else 3 + y if x < near else None)
+    ends = [(along(p[0]), along(p[-1])) for p in pieces]
+    if any(None in q for q in ends):
+        return None
+    corner = {1: (e, n), 2: (e, s), 3: (w, s), 4: (w, n)}
+    left = set(range(len(pieces)))
+    while left:
+        i = first = min(left)
+        ring: list = []
+        while True:
+            left.discard(i)
+            ring += pieces[i]
+            at = ends[i][1]
+            i, gap = min(((j, (ends[j][0] - at) % 4) for j in left | {first}), key=lambda t: t[1])
+            ring += [corner[(k - 1) % 4 + 1] for k in range(math.floor(at) + 1, math.floor(at + gap) + 1)]
+            if i == first:
+                break
+        rings.append((ring, False))
+    if rings and not pieces and all(land for _, land in rings):
+        rings.append(([(w, s), (w, n), (e, n), (e, s)], False))  # only islands: the rest is sea
+    return rings
+
+
+class Water:
+    """Real water of one region, drawn over the coarse world map."""
+
+    def __init__(self, d: dict):
+        s, w, n, e = d["box"]
+        near = lambda p: [(x / 1e5 + (360 if x / 1e5 < w - 180 else 0), y / 1e5) for x, y in p]
+        ring = lambda p: merc(*np.array(p, float).T)
+        sea = seas([near(p) for p in d["coast"]], (w, s, e, n))
+        self.box = None if sea is None else ring([(w, s), (w, n), (e, n), (e, s)])
+        every = [(ring(p), "land" if land else "sea") for p, land in sea or []]
+        every += [(ring(near(p)), "shoal" if k == "water" else "land") for k in ("water", "hole") for p in d[k]]
+        size = lambda p: abs(float(np.sum(p[:, 0] * np.roll(p[:, 1], -1) - p[:, 1] * np.roll(p[:, 0], -1))))
+        self.rings = sorted(every, key=lambda r: -size(r[0]))  # an island in a lake on an island
+        self.corners = np.array([[*p.min(0), *p.max(0)] for p, _ in self.rings]).reshape(-1, 4)
+        rivers = [ring(near(p)) for p in geo.chained(d["river"])]
+        self.rivers = (np.concatenate(rivers), np.array([len(r) for r in rivers]),
+                       np.array([[*r.min(0), *r.max(0)] for r in rivers])) if rivers else None
 
 
 class Trip:
@@ -127,6 +208,8 @@ class Trip:
         # class -> all points, points of each line, corners of each line
         self.roads = {k: (np.concatenate(v), np.array([len(a) for a in v]), np.array([[*a.min(0), *a.max(0)] for a in v]))
                       for k, w in geo.load_roads(pr).items() if (v := joined(w))}
+        self.water = [Water(d) for d in geo.load_water(pr)]
+        self.osm = bool(self.roads or self.water)
         font = pr.conf.get("font")
         self.bold, self.regular = font or caption.BOLD, font or caption.REGULAR
 
@@ -256,8 +339,11 @@ class Picture:
             d.polygon(p, fill=c["land"] if hole else c["ice"])
         for p, hole in rings("lake"):
             d.polygon(p, fill=c["land"] if hole else c["shoal"])
+        for water in self.trip.water:
+            for t in turns:
+                self.real_water(d, water, (v[0] - t, *v[1:]))
         high = km_high(v)
-        for kind in reversed(geo.CLASSES):
+        for kind in [*reversed(geo.PATHS), *reversed(geo.CLASSES)]:
             k = min(1.0, math.log2(max(1.0, 2 * SHOWN[kind] / high)))
             if kind in self.trip.roads and k > 0:
                 self.lines(d, self.trip.roads[kind], v, mix(c["land"], c["road"], k), WIDE.get(kind, 1.1) * u)
@@ -268,6 +354,25 @@ class Picture:
                 self.dashes(d, thin(self.px(shapes[i], w)), c["border"], 2 * u, 9 * u, 6 * u)
         self.last = v, im
         return im.copy()
+
+    def real_water(self, d, water: Water, v) -> None:
+        c, edge = self.colours, 30 * self.u
+
+        def fill(p, colour):
+            p = clip_ring(thin(self.px(p, v)) + edge, self.w + 2 * edge, self.h + 2 * edge) - edge
+            if len(p) > 2:
+                d.polygon(p.ravel().tolist(), fill=c[colour])
+        if water.box is not None:
+            fill(water.box, "land")
+        dot = v[2] / self.h * 1.5
+        big = (water.corners[:, 2:] - water.corners[:, :2]).max(1) > dot
+        for i in self.seen(water.corners, v):
+            if big[i]:
+                fill(*water.rings[i])
+        if water.rivers:
+            k = min(1.0, math.log2(max(1.0, 2 * 160 / km_high(v))))
+            if k > 0:
+                self.lines(d, water.rivers, v, mix(c["land"], c["shoal"], k), 2.2 * self.u)
 
     def dashes(self, d, p: np.ndarray, fill, width: float, on: float, off: float) -> None:
         if len(p) < 2:
@@ -353,7 +458,7 @@ class Picture:
             self.write(im, ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2), text, font, (255, 255, 255), k, "mm")
 
     def finish(self, im: Image.Image, d) -> Image.Image:
-        if self.trip.roads:  # the licence of the road data asks for it on the picture
+        if self.trip.osm:  # the licence of the road data asks for it on the picture
             d.text((self.w - 10 * self.u, self.h - 8 * self.u), OSM, font=self.tiny, fill=(255, 255, 255, 215), anchor="rs",
                    stroke_width=round(1.5 * self.u), stroke_fill=(*INK, 150))
         return im.reduce(S)
@@ -573,8 +678,8 @@ def stats(trip: Trip, values: list[tuple[str, str]], title: str, sub: str, n: in
             pic.write(im, (right + (1 - k) * 30 * u, y), value, big, white, k, "rs")
             pic.write(im, (right + (18 + (1 - k) * 30) * u, y), text, side, grey, k, "ls")
         k = ease(t - t1 * 0.45)  # long enough on screen to be read
-        for i, text in enumerate(credits + ([OSM] if trip.roads else [])):
-            pic.write(im, (0.035 * w, h - (len(credits) + bool(trip.roads) - i) * 29 * u - 8 * u), text, tiny, (170, 178, 186), k)
+        for i, text in enumerate(credits + ([OSM] if trip.osm else [])):
+            pic.write(im, (0.035 * w, h - (len(credits) + trip.osm - i) * 29 * u - 8 * u), text, tiny, (170, 178, 186), k)
         yield im.reduce(S)
 
 

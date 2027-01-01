@@ -185,7 +185,7 @@ def run(pr: Project, final: bool, only: str = "", size: str = "", music: str = "
     workers = workers or max(1, min(3 if final else 4, jobs.CORES // 2))
 
     trip = maps.Trip(pr) if any(r["kind"] == "map" or r["fx"]["map"] for r in rows[first:last + 1]) else None
-    known = key(maps.VERSION, [(s["place"], s["name"], s["at"]) for s in trip.stops], trip.pts.tolist(), sorted(trip.roads),
+    known = key(maps.VERSION, [(s["place"], s["name"], s["at"]) for s in trip.stops], trip.pts.tolist(), sorted(trip.roads), [w.corners.sum() for w in trip.water],
                 trip.bold) if trip else ""
     pool = ProcessPoolExecutor(workers, multiprocessing.get_context("spawn")) if trip else None  # starts with the first map
 

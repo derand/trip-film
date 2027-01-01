@@ -6,5 +6,5 @@
 | Natural Earth 1:10m land, islands, lakes, glaciers, borders (simplified by `tools/world.py`) | `skills/trip-film/assets/map/world.npz` | public domain |
 | xfade-easing 3.6.7 (transition expressions for ffmpeg) | `skills/trip-film/assets/xfade-easing/` | MIT, `LICENSE` beside it |
 
-Not included, but asked for at the user's wish: roads from OpenStreetMap, © OpenStreetMap contributors, Open Database
+Not included, but asked for at the user's wish: roads and water from OpenStreetMap, © OpenStreetMap contributors, Open Database
 License. Maps drawn with them carry that line.

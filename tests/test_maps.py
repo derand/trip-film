@@ -94,6 +94,36 @@ class Places(unittest.TestCase):
         self.assertNotIn(1, r["pins"])
         self.assertLess(max(p[1] for p in r["points"]), 36)  # a hidden home is nowhere in the route
 
+    def test_how_they_went(self):
+        rows = [{"place": 1, "name": "A", "lat": 48.40, "lon": 10.20}, {"place": 2, "name": "B", "lat": 48.40, "lon": 10.26, "how": "walk"}]
+        ways = [("primary", [(48.40, 10.20), (48.47, 10.20), (48.47, 10.26), (48.40, 10.26)])]
+        track = ("track", [(48.40, 10.20), (48.405, 10.23), (48.40, 10.26)])
+        saved = pathlib.Path(self.tmp.name, "osm.json")
+        for how, found, kind, top in (("", ways + [track], "road", 48.47), ("walk", ways + [track], "road", 48.405),
+                                      ("walk", ways, "line", 48.4), ("straight", ways + [track], "line", 48.4)):
+            rows[1]["how"] = how
+            write_tsv(self.pr.root / "places.tsv", geo.COLS, rows)
+            for old in self.pr.root.glob("map/*"):
+                old.unlink()
+            saved.write_bytes(osm(*found))
+            geo.roads(self.pr, file=str(saved))
+            r = geo.route(self.pr)
+            self.assertEqual(r["legs"][-1][2], kind, how)
+            self.assertAlmostEqual(max(p[1] for p in r["points"]), top, places=3)
+        rows[1]["how"] = "bike"
+        write_tsv(self.pr.root / "places.tsv", geo.COLS, rows)
+        with self.assertRaisesRegex(Exception, "road, walk or straight"):
+            geo.places(self.pr)
+
+    def test_old_roads_get_water(self):
+        write_tsv(self.pr.root / "places.tsv", geo.COLS, [{"place": 1, "lat": 48.40, "lon": 10.20}, {"place": 2, "lat": 48.40, "lon": 10.26}])
+        b = geo.regions(self.pr)[0]["ask"]
+        geo.write_roads(geo.cache(self.pr, b), {"primary": [[(1020000, 4840000), (1026000, 4840000)]]})
+        self.assertIn("ask the user", geo.roads(self.pr))
+        self.assertEqual(geo.route(self.pr)["legs"][-1][2], "road")  # until then the old file is good
+        self.assertIn("relation[natural=water](", geo.query(b))
+        self.assertNotIn("water", geo.query((30, 20, 34, 26)))
+
     def test_places_by_hand(self):
         write_tsv(self.pr.root / "places.tsv", geo.COLS, [{"place": 1, "name": "A", "lat": -17, "lon": 178},
                                                          {"place": 2, "name": "B", "lat": -18, "lon": -179}])
@@ -127,6 +157,46 @@ class Drawing(unittest.TestCase):
     def test_ring_is_cut_at_the_picture(self):
         p = maps.clip_ring(np.array([[-100, -100], [300, -100], [300, 50], [-100, 50]], float), 200, 100)
         self.assertEqual((p.min(0).tolist(), p.max(0).tolist()), ([0, 0], [200, 50]))
+
+    def test_coast(self):
+        box = (0.0, 0.0, 10.0, 10.0)
+        size = lambda p: abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(p, p[1:] + p[:1]))) / 2
+        # the land is to the left: a coast to the north has it in the west
+        (ring, land), = maps.seas([[(4, -5), (4, 5)], [(4, 5), (4, 15)]], box)
+        self.assertEqual((size(ring), land), (60, False))
+        (ring, _), = maps.seas([[(4, 15), (4, 5)], [(4, 5), (4, -5)]], box)
+        self.assertEqual(size(ring), 40)
+        two = maps.seas([[(2, -5), (2, 15)], [(8, 15), (8, -5)]], box)  # a strait
+        self.assertEqual([size(r) for r, _ in two], [60])
+        two = maps.seas([[(2, 15), (2, -5)], [(8, -5), (8, 15)]], box)  # a tongue of land
+        self.assertEqual(sorted(size(r) for r, _ in two), [20, 20])
+        isle = [(4, 4), (6, 4), (6, 6), (4, 6), (4, 4)]
+        self.assertEqual(sorted((size(r), land) for r, land in maps.seas([isle], box)), [(4, True), (100, False)])
+        self.assertEqual(maps.seas([], box), [])
+        self.assertIsNone(maps.seas([[(4, -5), (4, 5)]], box))  # ends in the middle of nowhere
+
+    def test_real_water(self):
+        ring = lambda w, s, e, n: [{"lon": x, "lat": y} for x, y in ((w, s), (e, s), (e, n), (w, n), (w, s))]
+        found = [{"type": "relation", "tags": {"natural": "water"}, "members": [
+                     {"type": "way", "role": "outer", "geometry": ring(10.22, 48.36, 10.28, 48.44)[:3]},
+                     {"type": "way", "role": "outer", "geometry": ring(10.22, 48.36, 10.28, 48.44)[2:]},
+                     {"type": "way", "role": "inner", "geometry": ring(10.24, 48.38, 10.26, 48.42)}]},
+                 {"type": "way", "tags": {"waterway": "river"}, "geometry": [{"lon": 10.15, "lat": 48.3}, {"lon": 10.15, "lat": 48.5}]}]
+        d = geo.compact(json.dumps({"elements": found}).encode())
+        self.assertEqual([len(d[k]) for k in ("water", "hole", "river", "coast")], [1, 1, 1, 0])
+        old, self.trip.water = self.trip.water, [maps.Water({"box": (48.3, 10.1, 48.5, 10.4)} | d)]
+        try:
+            pic = maps.Picture(self.trip, (320, 180), 0.17)
+            x, y = maps.merc(10.25, 48.4)
+            v = (float(x), float(y), 0.0045)
+            im = pic.ground(v)
+            at = lambda lon, lat: im.getpixel(tuple(int(c) for c in pic.px(np.array(maps.merc(lon, lat)).ravel(), v)))
+            self.assertEqual(at(10.25, 48.4), maps.LAND)  # the island
+            self.assertEqual(at(10.23, 48.4), maps.LIGHT["shoal"])
+            self.assertEqual(at(10.29, 48.4), maps.LAND)
+            self.assertNotEqual(at(10.15, 48.4), maps.LAND)  # the river
+        finally:
+            self.trip.water = old
 
     def test_land_and_sea(self):
         pic = maps.Picture(self.trip, (320, 180), 0.17)

@@ -5,11 +5,17 @@ make the film without maps.
 
 1. **Stops.** `tf places <project>` writes `places.tsv` in the order of the trip. Give the stops names as they should stand
    on the map: short, in the spelling used there. Compare with what `shots.tsv` says about the same hours. Coordinates
-   help, but do not guess a small place: ask. Delete stops that are only a photo from the road. Ten names are plenty.
+   help, but do not guess a small place: ask. Phones sometimes keep the position
+   of the last place (palms in a winter town): if the picture says otherwise, ask. Delete stops that are only a photo from
+   the road. Ten names are plenty.
 2. **Homes.** The first and the last stop are often somebody's home. Show them to the user and write `yes` into the
    column `hide`, or put the position of the town centre there instead.
-3. **Roads.** `tf roads <project>` says which rectangle would be sent to the OpenStreetMap server; with `--yes`, after the user
-   agreed, it gets the roads. Without them the route is drawn in straight lines, which is fine too. Flights become arcs
+3. **How they moved.** Ask when the places are close together (a walk or a ride of a few kilometres) or the user speaks of
+   hiking, a boat or a train. The column `how` says how they came to a place from the one before: empty for roads; `walk`
+   also takes tracks and paths, and goes straight where those make a long detour; `straight` is a plain line.
+4. **Roads and water.** `tf roads <project>` says which rectangle would be sent to the OpenStreetMap server; with `--yes`, after the user
+   agreed, it gets the roads and, for a region up to about 100 km wide, the real coast, lakes
+   and rivers, which on the built-in map are very rough there. Without them the route is drawn in straight lines, which is fine too. Flights become arcs
    by themselves.
 
 In the edit list:

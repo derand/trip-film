@@ -50,7 +50,7 @@ macOS and Linux. Windows is not supported yet.
 - Photos and videos are only read, never changed. Everything new goes into a separate project folder.
 - All processing happens on your computer. The agent does look at small copies of your pictures, so these go to
   the company whose model it uses.
-- Real roads on the maps come from an OpenStreetMap server. The agent asks you first; only the corners of the region are
+- Real roads, rivers and lakes on the maps come from an OpenStreetMap server. The agent asks you first; only the corners of the region are
   sent, rounded to about 10 km. Without roads the route is drawn in straight lines.
 - Free music is searched in open catalogues only if you want it; they get the search words and nothing about the film.
 - Files you exclude are never opened by any step, and so never shown to the agent.

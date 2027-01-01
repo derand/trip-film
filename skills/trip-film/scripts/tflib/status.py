@@ -26,7 +26,8 @@ def of(pr: Project) -> dict:
         return s
     edl_file = pr.root / "edl.tsv"
     if not edl_file.is_file():
-        s["next"] = "write the edit list edl.tsv from shots.tsv; agree the chapters with the user first"
+        s["next"] = "agree the story with the user, then write the edit list edl.tsv from shots.tsv (references/editing.md)"
+        s["open"] = extras(pr, rows)
         return s
     from . import edl
     try:
@@ -37,6 +38,7 @@ def of(pr: Project) -> dict:
     if errors:
         s["next"] = f"check ({len(errors)} mistakes in the edit list)"
         return s
+    s["open"] = extras(pr, rows)
     newer = lambda p: p.stat().st_mtime > edl_file.stat().st_mtime
     drafts = sorted((pr.root / "drafts").glob("draft-*.mp4"), key=lambda p: p.stat().st_mtime)
     s["last_draft"] = str(drafts[-1]) if drafts else ""
@@ -48,6 +50,21 @@ def of(pr: Project) -> dict:
     return s
 
 
+def extras(pr: Project, rows: list[dict]) -> list[str]:
+    """Good things that are not there yet; the film can be made without them."""
+    out, there = [], lambda name: (pr.root / name).is_file()
+    if any(r.get("lat") for r in rows):
+        if not there("places.tsv"):
+            out.append("maps: places")
+        elif not any((pr.root / "map").glob("roads_*")):
+            out.append("real roads on the maps: roads")
+        if not there("stats.tsv"):
+            out.append("closing picture with the numbers of the trip: stats")
+    if not there("music.tsv"):
+        out.append("music: the user's own, or findmusic")
+    return out
+
+
 def text(s: dict) -> str:
     out = [f"{s['title']}: {s['files']} files from {s['media']}"]
     out += [f"[{'x' if done else ' '}] {name}" for name, done in s["steps"].items()]
@@ -55,4 +72,6 @@ def text(s: dict) -> str:
         out.append("excluded: " + ", ".join(s["excluded"]))
     if s["failed"]:
         out.append("failed: " + ", ".join(s["failed"]))
+    if s.get("open") and not s["steps"]["final"]:
+        out.append("not there yet: " + "; ".join(s["open"]))
     return "\n".join(out + ["next: " + s["next"]])

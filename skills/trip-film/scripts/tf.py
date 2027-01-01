@@ -17,6 +17,7 @@
   tf.py transitions                        names for the transition column of the edit list
   tf.py render <project> [--final]         a 480p draft, or the film in 1080p; --only 5-9 makes only these rows
   tf.py verify <project>                   look for lost pictures, flashes, black, silence in the newest file
+  tf.py review <project> [--at 1:23]       the newest film on sheets, one picture per row; or closely around a time
   tf.py set <project> name=value...        title, language, minutes, grade, font, fps
   tf.py tidy <project>                     delete rendered parts; films and the edit list stay
   tf.py status <project>                   where the project stands and what to do next
@@ -99,6 +100,10 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("file", nargs="?", default="", help="default: the newest one")
     c.add_argument("--json", action="store_true")
 
+    c = sub.add_parser("review", help="the rendered film on sheets")
+    c.add_argument("project")
+    c.add_argument("file", nargs="?", default="", help="default: the newest one")
+    c.add_argument("--at", default="", metavar="1:23", help="only the pictures around this time")
     c = sub.add_parser("status", help="where we are and what is next")
     c.add_argument("project")
     c.add_argument("--json", action="store_true")
@@ -180,6 +185,10 @@ def main() -> int:
         if a.cmd == "render":
             from tflib import film
             return film.run(pr, a.final, a.only, a.size, a.music, a.music_level, a.jobs)
+        if a.cmd == "review":
+            from tflib import review
+            print(review.run(pr, a.file, a.at))
+            return 0
         if a.cmd == "verify":
             from tflib import verify
             return verify.run(pr, a.file, a.json)

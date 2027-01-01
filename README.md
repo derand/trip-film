@@ -2,8 +2,7 @@
 
 *[Українською](README.uk.md)*
 
-> **Under development.** The parts below that are marked as working do work, but there is no skill file for agents yet,
-> so you cannot simply ask for a film today.
+> **Early version.** Every step works, but few people and few agents have tried it yet. Reports are welcome.
 
 A skill for coding agents (Claude Code, Codex, Cursor, OpenCode) that turns a folder of travel photos and videos into a
 finished film. You say:
@@ -14,7 +13,23 @@ and the agent goes through the whole way with you: it looks at the material, pro
 as you ask in plain words ("the second beach is too long"), and renders the film in 1080p. You do not need to know
 video editing or the terminal.
 
-## What is ready
+## Installing
+
+Say this to your agent:
+
+> Install the skill trip-film from https://github.com/derand/trip-film: put its folder skills/trip-film where you keep
+> your skills, then tell me what else is needed.
+
+By hand: copy `skills/trip-film` to `~/.claude/skills/` (Claude Code) or `~/.agents/skills/` (Codex, Cursor, OpenCode).
+The skill needs ffmpeg 7 and two Python packages, or Docker; the agent explains both ways and installs nothing without
+your yes. The model must be able to look at pictures.
+
+Then ask for a film. Good to say at once: the folder, how long the film should be, who was there, and what nobody may see.
+You will be asked about the story and the music, get a small draft, and can change it as often as you like:
+
+> At 1:20 it drags. Put the lighthouse earlier, and no music while the children sing.
+
+## What it can do
 
 | | |
 |---|---|
@@ -26,7 +41,6 @@ video editing or the terminal.
 | Closing picture: the route and the numbers of the trip | works |
 | Fitting music: a track for each part of the film, cut or repeated in time with the beat and the harmony, equal loudness, credits on the closing picture | works |
 | Finding free music (CC BY, CC0) in open catalogues, after the user agreed | works |
-| `SKILL.md`, the instructions for agents | planned |
 | Voice-over | later |
 
 macOS and Linux. Windows is not supported yet.
@@ -38,13 +52,13 @@ macOS and Linux. Windows is not supported yet.
   the company whose model it uses.
 - Real roads on the maps come from an OpenStreetMap server. The agent asks you first; only the corners of the region are
   sent, rounded to about 10 km. Without roads the route is drawn in straight lines.
+- Free music is searched in open catalogues only if you want it; they get the search words and nothing about the film.
 - Files you exclude are never opened by any step, and so never shown to the agent.
 - Location and other private tags are not copied into the film.
 
-## Trying it now
+## Without an agent
 
-For the curious; you need Docker. The build downloads a base image and packages, after that only `tf roads --yes` (real
-roads for the maps) uses the network.
+Everything is one command, which also works by hand. With Docker:
 
     docker build -t trip-film skills/trip-film/docker
     alias tf="$PWD/skills/trip-film/docker/tf.sh"

@@ -14,7 +14,7 @@ from . import level
 from .project import Project, TfError, read_tsv, write_tsv
 
 QUALITY = {"good", "soft", "dark", "tilted", "obstructed", "duplicate"}
-COLS = ["shot", "file", "kind", "date", "from", "to", "what", "place", "quality", "score", "calm", "shape", "lat", "lon"]
+COLS = ["shot", "file", "kind", "date", "from", "to", "what", "place", "quality", "score", "calm", "sound", "shape", "lat", "lon"]
 
 
 def tiles(text: str) -> list[int]:
@@ -69,6 +69,9 @@ def run(pr: Project) -> dict:
     calm: dict[str, list] = {}
     for r in read_tsv(pr.calm):
         calm.setdefault(r["file"], []).append((float(r["start"]), float(r["end"])))
+    heard: dict[str, list] = {}
+    for r in read_tsv(pr.sound):
+        heard.setdefault(r["file"], []).append((float(r["start"]), float(r["end"]), r["what"]))
     (pr.root / "look").mkdir(exist_ok=True)
     todo, wrong, shots = [], {}, []
     for sheet, index in sheets.items():
@@ -91,6 +94,7 @@ def run(pr: Project) -> dict:
                 w, h = int(m["width"] or 0), int(m["height"] or 0)
                 shots.append(r | {"file": file, "kind": m["kind"], "date": m["date"], "from": f"{a:g}", "to": f"{z:g}",
                                   "calm": " ".join(f"{x:g}-{y:g}" for x, y in sorted(calm.get(file, [])) if x < z and y > a),
+                                  "sound": ", ".join(f"{what} {x:g}-{y:g}" for x, y, what in heard.get(file, []) if x < z and y > a),
                                   "shape": "panorama" if level.panorama(w, h) and m["kind"] == "photo" else
                                   "upright" if h > w else "", "lat": m["lat"], "lon": m["lon"]})
     if not todo and not wrong:

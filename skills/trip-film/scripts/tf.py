@@ -5,7 +5,7 @@
   tf.py init <media folder> <project>      start a project next to the media, never inside it
   tf.py scan <project>                     what is in the folder: days, counts, places on the map, problems
   tf.py exclude <project> <pattern>...     files nobody may look at; --list shows them, --remove takes one back
-  tf.py prep <project>                     JPGs, small video copies, calm spans, contact sheets
+  tf.py prep <project>                     JPGs, small video copies, calm spans, voices, contact sheets
   tf.py look <project>                     the shot log: which contact sheet is next, what is wrong or missing in the log
   tf.py places <project>                   stops of the trip, to be named for the maps; --again finds them anew
   tf.py roads <project> [--yes]            real roads for the maps; says what it would send, --yes after the user agreed
@@ -29,6 +29,9 @@ import json
 import pathlib
 import sys
 
+if sys.version_info < (3, 10):  # said here, because an older Python cannot even read the rest
+    sys.exit("NO  python: this is %d.%d, needed is 3.10 or newer. Look for python3.12 or similar on this computer, or use docker/tf.sh"
+             % sys.version_info[:2])
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 

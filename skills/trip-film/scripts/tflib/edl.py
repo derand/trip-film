@@ -29,6 +29,7 @@ from . import caption, ff, geo, level, maps
 from .project import Project, TfError, read_tsv
 
 COLS = ["clip", "start", "end", "chapter", "note", "sound", "transition", "caption", "fx"]
+HEARD = 0.4  # a clip sound of this level is listened to, so a cut voice would be noticed
 CROSS_S, BLACK_S, CAPTION_S, CARD_S, CARD_LEAST_S = 1.0, 1.6, 5.0, 7.0, 4.0
 EXPR = pathlib.Path(__file__).resolve().parents[2] / "assets/xfade-easing"
 GL, EASE = "transitions-yuv420p.txt", "easings.txt"
@@ -208,6 +209,9 @@ def load(pr: Project) -> tuple[list[dict], list[str], list[str]]:
     logged: dict[str, list[dict]] = {}
     for s in read_tsv(pr.root / "shots.tsv"):
         logged.setdefault(s["file"], []).append(s)
+    heard: dict[str, list[dict]] = {}
+    for s in read_tsv(pr.sound):
+        heard.setdefault(s["file"], []).append(s)
     rows, bad, remarks, used = [], [], [], {}
     for n, raw in enumerate(read_tsv(path), 1):
         r, errors = one_row(pr, n, raw, media, first=not rows)
@@ -225,6 +229,15 @@ def load(pr: Project) -> tuple[list[dict], list[str], list[str]]:
                      (r["kind"] == "photo" or overlap(float(s["from"]), float(s["to"])) > 0.5)), None)
         if weak:
             remarks.append(f"row {n}: {r['clip']} was logged as {weak['quality']}")
+        for s in heard.get(r["clip"], []) if r["kind"] == "video" and (r["sound"] or 0) >= HEARD else []:
+            a, z = float(s["start"]), float(s["end"])
+            if s["what"] == "voice":
+                if a + 0.1 < r["start"] < z - 0.1:
+                    remarks.append(f"row {n}: starts inside a voice ({a:g}-{z:g} s); start before {a:g} or after {z:g}")
+                if a + 0.1 < r["end"] < z + 0.3:
+                    remarks.append(f"row {n}: ends inside a voice ({a:g}-{z:g} s); end before {a:g} or about {z + 0.8:.1f}, the cross-fade needs room too")
+            elif s["what"] == "loud" and overlap(a, z) > 0.1:
+                remarks.append(f"row {n}: something loud at {a:g}-{z:g} s (wind, a shout, a knock?)")
     if not rows and not bad:
         bad.append("the edit list has no rows")
     at = 0

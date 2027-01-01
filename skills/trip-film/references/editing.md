@@ -49,6 +49,11 @@ stats	0	10	End			black	Madeira|May 2023
   whole shots, not a second everywhere.
 - The column `calm` of `shots.tsv` names the steady seconds of a video: stay inside them. A lively moment (an animal, a wave,
   a laugh) may break this rule and keep its own sound.
+- The column `sound` names seconds with a `voice`, something `loud` or `wind`. You cannot hear, and no words are
+  recognised, so it is a hint: a voice (also an animal or music) often marks the best seconds of a handheld clip. Look at
+  the pictures there. Where a row keeps its sound, begin before the phrase and end a second after it; `check` warns
+  about a cut voice. Do not keep the sound of wind or of a sudden loud moment. Ask the user to listen to these rows: what
+  was said may be private or unpleasant.
 
 ## Rhythm
 

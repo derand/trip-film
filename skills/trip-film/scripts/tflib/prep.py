@@ -1,4 +1,4 @@
-"""Upright JPGs, small video copies, calm spans and contact sheets. Done files are kept, a stopped run goes on."""
+"""Upright JPGs, small video copies, calm spans, voices and contact sheets. Done files are kept, a stopped run goes on."""
 import os
 import pathlib
 import tempfile
@@ -7,7 +7,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 from PIL import Image, ImageOps
 
-from . import calm, ff, scan, sheets
+from . import calm, ff, hear, scan, sheets
 from . import jobs as pool
 from .project import Project, read_tsv, write_text, write_tsv
 
@@ -15,6 +15,7 @@ TURN = {2: "hflip", 3: "hflip,vflip", 4: "vflip", 5: "transpose=0", 6: "transpos
 MAX_SIDE = 8000
 # every tile gets its own decoder: with the default thread count a panorama takes 4.4 GB instead of 1.2 and twice the time
 ONE = ("-threads", "1", "-filter_complex_threads", "1")
+SOUND_COLS = ["file", "start", "end", "what"]
 CALM_COLS = ["file", "start", "end", "seconds", "speed"]
 
 
@@ -84,6 +85,13 @@ def one_calm(args: tuple[str, pathlib.Path]):
         return args[0], [], "", str(e)
 
 
+def one_sound(args: tuple[str, pathlib.Path]):
+    try:
+        return args[0], hear.spans(args[1]) if ff.video_info(args[1])["sound"] else [], ""
+    except (RuntimeError, OSError) as e:
+        return args[0], [], str(e)
+
+
 def run(pr: Project, jobs: int = 0) -> int:
     t0 = time.time()
     scan.run(pr)  # always: files may have been added, removed or excluded since the last time
@@ -117,6 +125,18 @@ def run(pr: Project, jobs: int = 0) -> int:
                 out += [dict(zip(CALM_COLS, (file, f"{a:.1f}", f"{z:.1f}", f"{z - a:.1f}", f"{v:.1f}"))) for a, z, v in spans]
         write_tsv(pr.calm, CALM_COLS, out)
         write_tsv(pr.root / "motion.tsv", ["file", "motion"], strips)
+        write_text(stamp, want)
+
+    stamp = pr.root / ".sound-done"
+    if not (pr.sound.is_file() and stamp.is_file() and stamp.read_text(encoding="utf-8") == want):
+        print(f"voices, wind and loud moments: {len(vids)}", flush=True)
+        out = []
+        with ProcessPoolExecutor(jobs or min(cores, 6)) as ex:
+            for file, found, err in ex.map(one_sound, [(r["file"], mp4(r)) for r in vids]):
+                if err:
+                    print(f"  could not listen to {file}: {err}", flush=True)
+                out += [dict(zip(SOUND_COLS, (file, f"{a:.1f}", f"{z:.1f}", what))) for a, z, what in found]
+        write_tsv(pr.sound, SOUND_COLS, out)
         write_text(stamp, want)
 
     shown = {(r["file"], r["date"]) for r in read_tsv(pr.sheets / "index.tsv")}

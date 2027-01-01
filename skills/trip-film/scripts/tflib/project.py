@@ -53,6 +53,7 @@ class Project:
         self.photos = root / "photos"        # upright JPGs: photos/<path in the media folder>.jpg
         self.proxy = root / "proxy"          # small video copies: proxy/<path in the media folder>.mp4
         self.calm = root / "calm.tsv"        # calm camera spans of every video
+        self.sound = root / "sound.tsv"      # where a voice, wind or something loud is heard
         self.sheets = root / "sheets"        # contact sheets + index.tsv
 
     @classmethod
@@ -169,7 +170,7 @@ class Project:
         if any(self.excluded(r["file"]) for r in read_tsv(self.sheets / "index.tsv")):
             shutil.rmtree(self.sheets)
             shutil.rmtree(self.root / "cache", ignore_errors=True)  # rendered parts have no names to pick by
-            for f in ("shots.tsv", "calm.tsv", "motion.tsv", ".calm-done"):
+            for f in ("shots.tsv", "calm.tsv", "motion.tsv", ".calm-done", "sound.tsv", ".sound-done"):
                 (self.root / f).unlink(missing_ok=True)
             print("the contact sheets are made again without these files; drafts rendered before may still show them")
         (self.root / "map/route.json").unlink(missing_ok=True)

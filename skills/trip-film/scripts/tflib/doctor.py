@@ -40,7 +40,9 @@ def checks(project: str | None = None) -> list[dict]:
         for f, why in WANTED.items():
             if f not in ff.names("filters"):
                 out[-1]["found"] += f"; no {f}: {why}"
-    where = pathlib.Path(project).expanduser().resolve() if project else pathlib.Path.cwd()
+    if not project:  # in a container the place without a project is not where the film will be
+        return out
+    where = pathlib.Path(project).expanduser().resolve()
     while not where.exists():
         where = where.parent
     free = shutil.disk_usage(where).free / 1e9

@@ -8,11 +8,12 @@ Explain the ways below in a sentence or two each, recommend one, and wait.
 Recommend it when Docker is there (`docker info` works). Everything stays in one image, nothing else on the computer
 changes, and `docker image rm trip-film` removes it. In the folder of the skill:
 
-    docker build -t trip-film docker
+    docker build -t trip-film docker      # or: podman build …
     docker/tf.sh doctor
 
 The build downloads some hundred megabytes. Afterwards only `roads --yes` and `findmusic --yes` can reach the network.
-Give Docker at least 4 GB of memory, better 8 GB for the film in 1080p. Podman works too: `TF_ENGINE=podman`.
+Give Docker at least 4 GB of memory, better 8 GB for the film in 1080p. Podman works the same way and is taken when
+there is no Docker.
 
 ## B. Directly on the computer
 
@@ -28,6 +29,9 @@ Give Docker at least 4 GB of memory, better 8 GB for the film in 1080p. Podman w
 
 ## When something goes wrong
 
+- *Podman or Docker works in the user's terminal but not for you*: your own tool runs commands in a sandbox. Say so, and
+  ask the user to allow `docker/tf.sh` outside of it; do not work around it.
+- *Python is too old*: often a newer one is there under another name, `python3.12` for example.
 - *Docker does not answer*: ask the user to start Docker Desktop and to leave it running until the film is done.
 - *out of memory*: give Docker more memory, or `render --jobs 1`.
 - *a folder cannot be read* on macOS: the user must allow the terminal (or Docker) to see it in the system settings.

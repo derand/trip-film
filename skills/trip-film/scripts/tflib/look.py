@@ -20,9 +20,9 @@ from .project import Project, TfError, read_tsv, write_tsv
 QUALITY = {"good", "soft", "dark", "tilted", "obstructed", "duplicate"}
 COLS = ["shot", "file", "kind", "date", "from", "to", "what", "place", "quality", "score", "calm", "sound", "shape", "lat", "lon"]
 
-EYES = """First show that you can see pictures: open {picture} with your image tool, and run
+EYES = """First show that you can see pictures: open {picture} and run
   tf look <project> --eyes <the number on it>
-Does the tool say that this model takes no images, or is there no number to see? Then stop here and tell the user: with this
+The tool you read files with usually opens pictures too: try it before you say that you cannot. Does it say that this model takes no images, or is there no number to see? Then stop here and tell the user: with this
 model, or the way it is connected, you cannot see their pictures, so the film needs another one that can. Do not try other ways
 to find out the number, and never describe a picture you have not seen."""
 

@@ -210,13 +210,17 @@ def load(pr: Project) -> tuple[list[dict], list[str], list[str]]:
     media, fps = {r["file"]: r for r in read_tsv(pr.table)}, pr.conf["fps"]
     if not media:
         raise TfError("run prep first")
+    unseen = not (pr.root / "shots.tsv").is_file()
+    if unseen and pr.conf.get("eyes", "ok") != "ok":
+        raise TfError("nobody has looked at the pictures yet, so this list is guesswork: finish look first. If you really cannot "
+                      "see pictures, stop here and tell the user that the film needs another model")
     logged: dict[str, list[dict]] = {}
     for s in read_tsv(pr.root / "shots.tsv"):
         logged.setdefault(s["file"], []).append(s)
     heard: dict[str, list[dict]] = {}
     for s in read_tsv(pr.sound):
         heard.setdefault(s["file"], []).append(s)
-    rows, bad, remarks, used = [], [], [], {}
+    rows, bad, remarks, used = [], [], ["there is no shot log: run look, or the film is made blindly"] if unseen else [], {}
     for n, raw in enumerate(read_tsv(path), 1):
         r, errors = one_row(pr, n, raw, media, first=not rows)
         bad += [f"row {n} ({raw.get('clip')}): {e}" for e in errors]

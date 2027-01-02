@@ -210,7 +210,11 @@ class Rules(unittest.TestCase):
             jpg(m / "0.jpg")
             tf("init", m, root)
             tf("prep", root)
+            (root / "edl.tsv").write_text(HEAD + "\n0.jpg\t0\t4\n", encoding="utf-8")
+            self.assertIn("no shot log", tf("check", root))
             self.assertIn("eyes.png", tf("look", root))
+            for blind in ("check", "render"):
+                self.assertIn("guesswork", tf(blind, root, ok=False))
             self.assertIn("not the number", tf("look", root, "--eyes", "12", ok=False))
             (root / "sheets/eyes.png").unlink()
             with mock.patch.object(look.random, "SystemRandom", lambda: mock.Mock(randint=lambda a, b: 54321)):
@@ -221,6 +225,7 @@ class Rules(unittest.TestCase):
             self.assertEqual(before, (root / "sheets/eyes.png").read_bytes())
             self.assertIn("0 of 1 sheets", tf("look", root, "--eyes", "5 4 3 2 1"))
             self.assertIn("0 of 1 sheets", tf("look", root))
+            self.assertIn("no shot log", tf("check", root))
 
     def test_mistakes_in_the_log(self):
         with tempfile.TemporaryDirectory() as t:

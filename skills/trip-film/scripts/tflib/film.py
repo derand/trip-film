@@ -80,11 +80,11 @@ def caption_times(rows: list[dict], fps: int) -> tuple[list[dict], list[str]]:
     and, when it is long enough, before its own shot ends."""
     out, skipped = [], []
     for i, r in enumerate(rows):
-        if not r["title"] or r["clip"] == "stats":  # there it is the headline
+        if not r["title"] or r["clip"] in edl.PAGES:  # there it is the headline
             continue
         a = r["at"] + r["cross"] + round(0.2 * fps) if i else fps
         z = next((x["at"] + (0 if x["transition"] == "fadeblack" else x["cross"]) for x in rows[i + 1:]
-                  if (x["title"] and x["clip"] != "stats") or x["transition"] == "fadeblack"), edl.length(rows) - round(FADE_OUT * fps))
+                  if (x["title"] and x["clip"] not in edl.PAGES) or x["transition"] == "fadeblack"), edl.length(rows) - round(FADE_OUT * fps))
         own = r["at"] + r["frames"] - (rows[i + 1]["cross"] if i + 1 < len(rows) else 0) - a
         n = min(round(edl.CAPTION_S * fps), z - round(0.3 * fps) - a)
         if own >= 3 * fps:  # leaves together with its shot when there is time to read it
@@ -184,15 +184,21 @@ def run(pr: Project, final: bool, only: str = "", size: str = "", music: str = "
         raise TfError(f"the render needs about {need:.0f} GB, {free:.0f} GB are free")
     workers = workers or max(1, min(3 if final else 4, jobs.CORES // 2))
 
-    trip = maps.Trip(pr) if any(r["kind"] == "map" or r["fx"]["map"] for r in rows[first:last + 1]) else None
+    trip = maps.Trip(pr) if any(r["kind"] == "map" and r["clip"] != "credits" or r["fx"]["map"] or r["fx"]["pin"] for r in rows[first:last + 1]) else None
     known = key(maps.VERSION, [(s["place"], s["name"], s["at"]) for s in trip.stops], trip.pts.tolist(), sorted(trip.roads), [w.corners.sum() for w in trip.water],
                 trip.bold) if trip else ""
     pool = ProcessPoolExecutor(workers, multiprocessing.get_context("spawn")) if trip else None  # starts with the first map
 
     # 1. the clips
+    page = any(r["clip"] == "credits" for r in rows)
+    faces = tuple(pr.conf.get("font") or f for f in (caption.BOLD, caption.REGULAR))
     for r in rows:
+        if r["clip"] == "credits":
+            r["said"] = maps.credits(pr), r["title"], r["sub"]
+            r["file"], r["wav"] = cache / f"shot-{key('credits', maps.VERSION, film, fps, final, faces, r['said'], r['frames'])}.mp4", None
+            continue
         if r["kind"] == "map":
-            r["said"] = (maps.numbers(pr), r["title"], r["sub"]) if r["clip"] == "stats" else r["clip"][4:].strip()
+            r["said"] = ([x for x in maps.numbers(pr) if not page or x[0] != "credit"], r["title"], r["sub"]) if r["clip"] == "stats" else r["clip"][4:].strip()
             r["file"], r["wav"] = cache / f"shot-{key('map', known, film, fps, final, r['said'], r['frames'])}.mp4", None
             continue
         photo = r["kind"] == "photo"
@@ -207,7 +213,9 @@ def run(pr: Project, final: bool, only: str = "", size: str = "", music: str = "
 
     def shot(r: dict) -> None:
         def draw(tmp: pathlib.Path) -> None:
-            if r["kind"] == "map":
+            if r["clip"] == "credits":
+                maps.credits_shot(r["said"], faces, r["frames"], fps, film, tmp, not final)
+            elif r["kind"] == "map":
                 what = ("stats", *r["said"]) if r["clip"] == "stats" else ("shot", r["said"])
                 pool.submit(maps.work, str(pr.root), known, *what, r["frames"], fps, film, tmp, not final).result()
             elif r["more"]:
@@ -244,15 +252,15 @@ def run(pr: Project, final: bool, only: str = "", size: str = "", music: str = "
 
     cards = []
     for i, r in enumerate(rows):
-        if r["fx"]["map"]:
-            a = r["at"] + r["cross"]
-            n = min(round(edl.CARD_S * fps), r["at"] + r["frames"] - (rows[i + 1]["cross"] if i + 1 < len(rows) else 0) - a)
+        if spec := r["fx"]["map"] or r["fx"]["pin"] and "pin=" + r["fx"]["pin"]:
+            a = r["at"] + r["cross"] + (round(0.2 * fps) if r["fx"]["pin"] else 0)  # a pin comes and goes with the caption
+            n = min(round((edl.CAPTION_S if r["fx"]["pin"] else edl.CARD_S) * fps), r["at"] + r["frames"] - (rows[i + 1]["cross"] if i + 1 < len(rows) else 0) - a)
             if a < f1 and a + n > f0:
-                cards.append({"at": a, "frames": n, "spec": r["fx"]["map"], "place": maps.place(film),
-                              "file": f"card-{key(known, film, fps, r['fx']['map'], n)}.mov"})
+                cards.append({"at": a, "frames": n, "spec": spec, "place": maps.place(film),
+                              "file": f"card-{key(known, film, fps, spec, n)}.mov"})
     if cards:
         stop(jobs.each("small maps", cards, workers, lambda c: made(
-            cache / c["file"], lambda tmp: pool.submit(maps.work, str(pr.root), known, "card", c["spec"], c["frames"], fps, film, tmp).result())), [f"map={c['spec']}" for c in cards])
+            cache / c["file"], lambda tmp: pool.submit(maps.work, str(pr.root), known, "card", c["spec"], c["frames"], fps, film, tmp).result())), [c["spec"] if "=" in c["spec"] else f"map={c['spec']}" for c in cards])
     caps += cards
     if pool:
         pool.shutdown()

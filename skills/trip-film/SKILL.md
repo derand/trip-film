@@ -52,7 +52,8 @@ folder outside the media, for example `~/Movies/<trip> film` (Linux: `~/Videos/�
 
 Tell the user in two or three sentences what is there: days, photos, minutes of video, where. In the same message ask:
 
-- what nobody may look at (see above);
+- what nobody may look at (see above): documents, tickets, passwords, screens with messages, medical papers, people who would
+  not like it. `scan` names pictures without a camera, often screenshots: mention them;
 - how long the film should be. Suggest: a weekend 2–3 minutes, a week 4–7, two weeks and more 10–20; less when there
   is little material;
 - who was along, and what was important or must be in it;
@@ -70,6 +71,9 @@ a number in a picture, to make sure that you can see. Try it: the tool that read
 files usually opens pictures too. **If you still cannot see it, stop and say so**: the user needs another model, and a film put
 together without seeing anything is worth nothing. Never write about a picture you have not seen. Look at **every** sheet yourself with your image tool. Each one is saved, so a break costs nothing. Be strict: only
 about a quarter of everything deserves 4 or 5, and the second of two similar shots is a `duplicate`. The result is `shots.tsv`.
+
+**Something private by accident?** Log it as `private`. After the last sheet `tf look` lists such pictures: tell the user at once what
+kind of thing you saw and where, and ask. Until they allow it, `tf check` does not let it into the film.
 
 After the last sheet `tf look` makes sheets with only the best shots side by side. Look at them too: there you choose what
 goes into the film and from which seconds.

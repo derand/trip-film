@@ -22,6 +22,7 @@ from .project import Project, TfError, nfc, write_tsv
 VIDEO = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".mts", ".avi"}
 PHOTO = {".heic", ".heif", ".jpg", ".jpeg", ".png"}
 COLS = ["file", "kind", "date", "date_from", "lat", "lon", "seconds", "width", "height", "fps", "hdr", "orient", "state"]
+NAMED = 12  # so many files are listed by name
 LIVE_MAX = 4.0  # a short clip with the name of a photo is the moving half of a live photo
 PIL.Image.MAX_IMAGE_PIXELS = 400_000_000  # panoramas are large, not hostile
 
@@ -85,12 +86,13 @@ def photo(path: pathlib.Path) -> dict:
     if path.suffix.lower() not in (".heic", ".heif"):
         with PIL.Image.open(path) as im:
             r["width"], r["height"] = im.size
+    r["camera"] = bool(e.get(271) or e.get(272))
     return r
 
 
 def video(path: pathlib.Path) -> dict:
     info = ff.video_info(path)
-    tags = info["tags"]
+    tags = {k.lower(): v for k, v in info["tags"].items()}  # Matroska and WebM write the names in capitals
     r = {"kind": "video", "orient": 1, "seconds": round(info["seconds"], 2), "width": info["width"], "height": info["height"],
          "fps": info["fps"], "hdr": "yes" if info["hdr"] else ""}
     apple, made = tags.get("com.apple.quicktime.creationdate"), tags.get("creation_time")
@@ -103,7 +105,7 @@ def video(path: pathlib.Path) -> dict:
         r["date"], r["date_from"] = made[:19], "camera local" if LOCAL_CAMERAS.match(path.name) else "utc"
     else:
         r["date"], r["date_from"] = name_date(path)
-    for k in ("com.apple.quicktime.location.ISO6709", "location", "location-eng"):
+    for k in ("com.apple.quicktime.location.iso6709", "location", "location-eng"):
         m = ISO6709.match(tags.get(k) or "")
         if m:
             r |= position(float(m[1]), float(m[2]))
@@ -184,6 +186,7 @@ def summary(rows: list[dict], other: Counter) -> dict:
          "excluded": sum(r["state"] == "excluded" for r in rows),
          "live_photo_parts": sum(r["state"] == "live photo part" for r in rows),
          "broken": {r["file"]: r["state"][8:] for r in rows if r["state"].startswith("broken")},
+         "no_camera": [r["file"] for r in ok if r.get("camera") is False],
          "time_guessed": sum("computer" in (r.get("date_from") or "") for r in ok),
          "other_files": dict(other)}
     if gps:
@@ -202,6 +205,9 @@ def text(s: dict) -> str:
                      ("time_guessed", "videos whose hour is a guess (this computer's time zone)")):
         if s[k]:
             out.append(f"{label}: {s[k]}")
+    if some := s["no_camera"]:
+        out.append(f"photos that name no camera, perhaps screenshots, scans or from a messenger: {len(some)}: " + ", ".join(some[:NAMED])
+                   + (" …" if len(some) > NAMED else "") + "\n  ask the user before prep whether documents, passwords or messages are among them")
     out += [f"cannot be read: {f} ({why})" for f, why in s["broken"].items()]
     if s["other_files"]:
         out.append("not used: " + ", ".join(f"{n} {e}" for e, n in s["other_files"].items()))

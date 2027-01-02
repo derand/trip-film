@@ -6,7 +6,7 @@
 
 | Column | |
 |---|---|
-| `clip` | a file as in `shots.tsv`; or `map:all`, `map:2-7`, `map:3`; or `stats` (see [maps.md](maps.md)) |
+| `clip` | a file as in `shots.tsv`; or `map:all`, `map:2-7`, `map:3`; `stats` or `credits` (see [maps.md](maps.md)) |
 | `start`, `end` | seconds in the clip. For a photo, map or stats: 0 and the seconds on the screen |
 | `chapter` | a new name starts a new chapter; empty: the same as above |
 | `note` | for you: what is on it |
@@ -20,6 +20,7 @@ Possible in `fx`:
 - `zoom=0.3,0.6,1.5` photo: move towards this point (0..1 of width and height), at most so much closer
 - `horizon=0.1,0.52|0.9,0.58` panorama: points on the horizon, which becomes straight and level
 - `map=3` a small map in the corner, the way to place 3: for the first shot there, 6 s or longer
+- `pin=3` a small map that only shows where place 3 is, for as long as the caption: for the first shot of a place, 5 s or longer
 - `collage=b.jpg|c.jpg` one or two more photos on the same screen; `split=0.6` is the share of the first of two,
   `at=0.4,0.3,1.2` what the first one is cropped around and how much closer
 - `rotl`, `rotr` turn a video that was filmed sideways

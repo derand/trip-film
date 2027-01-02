@@ -295,6 +295,21 @@ class InTheFilm(unittest.TestCase):
             tf("render", root, "--size", "640x360")
             p = self.picture(root / "drafts/draft-02.mp4", 4.7)
             self.assertGreater((p[30:330, 420:620] > 180).sum(), 300)  # headline and numbers
+            self.assertEqual(maps.credits(Project.open(str(root))), ["Music: nobody"])
+            e.write_text(head + "a.jpg\t0\t5" + "\t" * 5 + "B\tpin=2\nb.jpg\t0\t3" + "\t" * 7 + "\nstats\t0\t4" + "\t" * 7
+                         + "\ncredits\t0\t5" + "\t" * 5 + "Thanks\t\n", encoding="utf-8")
+            tf("render", root, "--size", "640x360")
+            film = root / "drafts/draft-03.mp4"
+            corner = lambda p: p[40:100, 480:600].mean() - p[200:300, 40:160].mean()
+            self.assertGreater(corner(self.picture(film, 2.5)), 25)
+            self.assertLess(corner(self.picture(film, 5.5)), 10)  # gone with the caption
+            self.assertEqual((self.picture(film, 8)[320:] > 120).sum(), 0)  # no small credits on the numbers then
+            p = self.picture(film, 11.5)
+            self.assertGreater((p[60:300, 100:540] > 180).sum(), 400)
+            for fx, why in (("pin=9", "no visible place 9"), ("pin=x", "not understood"), ("pin=2;map=2", "same corner")):
+                e.write_text(head + "a.jpg\t0\t7" + "\t" * 6 + fx + "\n", encoding="utf-8")
+                self.assertIn(why, " ".join(edl.load(Project.open(str(root)))[1]))
+            e.write_text(head + "stats\t0\t5" + "\t" * 7 + "\n", encoding="utf-8")
             (root / "stats.tsv").write_text("7 days\n", encoding="utf-8")
             self.assertIn("stats.tsv, line 1", " ".join(edl.load(Project.open(str(root)))[1]))
             for bad, why in (("map:3\t0\t5", "no visible place 3"), ("map:\t0\t5", "map row is"), ("map:all\t0\t2", "at least 4 s")):

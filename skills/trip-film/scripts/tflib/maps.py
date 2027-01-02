@@ -289,6 +289,25 @@ class Trip:
         return float(np.hypot(*np.ptp(way, axis=0)) / self.near(b, ratio)[2])
 
 
+def spot(trip: Trip, place: int, n: int, fps: int, size: tuple[int, int], unit: float):
+    """Where a place is: the region with all stops as dots, and a pin that falls and goes on sending waves. No way, no names."""
+    pic, ratio = Picture(trip, size, unit), size[0] / size[1]
+    v, t0 = trip.region(place, ratio) or trip.near(place, ratio), 0.55
+    here, rest = pic.px(trip.at(place), v), [pic.px(trip.at(s["place"]), v) for s in trip.stops if s["at"] != trip.by[place]["at"]]
+    for f in range(n):
+        im, k = pic.ground(v), (f / fps - t0) / 0.45
+        d = ImageDraw.Draw(im, "RGBA")
+        for q in rest:
+            pic.dot(d, q, 0.7)
+        if k > 0:
+            if k > 1:
+                wave = (f / fps - t0 - 0.45) % 1.5 / 1.5
+                r = 18 * pic.u * (1 + 2.6 * wave)
+                d.ellipse([here[0] - r, here[1] - r * 0.5, here[0] + r, here[1] + r * 0.5], outline=(*PIN, round(230 * (1 - wave))), width=round(4 * pic.u))
+            pic.pin(d, here, 1.35, drop=0 if k >= 1 else abs(math.cos(k * math.pi * 1.5)) * (1 - k) ** 2 * pic.h * 0.3)
+        yield pic.finish(im, d)
+
+
 def choose(trip_places: list[int], spec: str) -> tuple[int, int, bool]:
     """'all', '3' (from the place before it) or '2-5' -> first and last place, and whether it is one flight."""
     if spec == "all":
@@ -622,9 +641,59 @@ def numbers(pr: Project) -> list[tuple[str, str]]:
                 raise TfError(f"stats.tsv, line {n}: write a value, a tab and a label")
             out.append((number(geo.route(pr)["km"]) if v == "km" else v, label))
     out += [("credit", c) for c in music.credits(pr) if ("credit", c) not in out]
-    if not 1 <= sum(v != "credit" for v, _ in out) <= 6 or sum(v == "credit" for v, _ in out) > 4:
-        raise TfError("stats.tsv: 1 to 6 numbers and at most 4 credits fit on the picture")
+    if not 1 <= sum(v != "credit" for v, _ in out) <= 6 or sum(v == "credit" for v, _ in out) > 8:
+        raise TfError("stats.tsv: 1 to 6 numbers and at most 8 credits fit on the picture")
     return out
+
+
+def credits(pr: Project) -> list[str]:
+    """The lines 'credit' of stats.tsv, the music, and the source of the roads."""
+    from . import music
+    path = pr.root / "stats.tsv"
+    lines = [ln.partition("\t") for ln in path.read_text(encoding="utf-8").splitlines()] if path.is_file() else []
+    out = [b.strip() for a, _, b in lines if a.strip() == "credit" and b.strip()] + music.credits(pr)
+    if any((pr.root / "map").glob("roads_*")):
+        out.append(OSM)
+    if not out:
+        raise TfError("credits: there is nobody to name; write lines 'credit', tab, text into stats.tsv")
+    return list(dict.fromkeys(out))
+
+
+def credits_shot(said: tuple[list[str], str, str], fonts: tuple[str, str], n: int, fps: int, size: tuple[int, int], dst: pathlib.Path, fast: bool) -> None:
+    """A dark page: what stands before the first ': ' of a credit small above it, the rest large. Everything gets smaller until it fits."""
+    lines, title, sub = said
+    w, h, u = size[0] * S, size[1] * S, size[1] / 1080 * S
+    points, room = 54.0, 0.8 * w
+    while True:
+        font = lambda path, p: ImageFont.truetype(path, max(8, round(p * u)))
+        small, big, head = font(fonts[1], points * 0.6), font(fonts[0], points), font(fonts[0], points * 1.3)
+        rows = [(title, head, (255, 255, 255), 1.35)] * bool(title) + [(sub, small, (205, 210, 215), 1.5)] * bool(sub) + [("", head, LEG, 0.9)] * bool(title or sub)
+        for text in lines:
+            what, colon, who = text.partition(": ")
+            if not colon:
+                what, who = "", text
+            rows.append((what, small, LEG, 1.5 if what else 0.6))
+            words, line = who.split(), ""
+            for word in words:
+                if line and big.getlength(line + " " + word) > room:
+                    rows.append((line, big, (255, 255, 255), 1.22))
+                    line = word
+                else:
+                    line = (line + " " + word).strip()
+            rows.append((line, big, (255, 255, 255), 1.22))
+            rows.append(("", small, LEG, 0.9))
+        high = sum(f.size * k for _, f, _, k in rows[:-1])
+        if high < 0.84 * h and all(f.getlength(t) <= 0.9 * w for t, f, _, _ in rows) or points < 16:
+            break
+        points *= 0.95
+    page, y = Image.new("RGB", (w, h), DARK["sea"]), (h - high) / 2
+    d = ImageDraw.Draw(page)
+    for text, f, colour, k in rows:
+        d.text((w / 2, y + f.size * k / 2), text, font=f, fill=colour, anchor="mm")
+        y += f.size * k
+    page, empty = page.reduce(S), Image.new("RGB", size, DARK["sea"])
+    pipe(dst, size, fps, "rgb24", ["-vf", shots.OUT, *shots.codec(fast)],
+         (page if f > fps else Image.blend(empty, page, ease(f / fps)) for f in range(n)))
 
 
 def stats_text(pr: Project) -> str:
@@ -633,7 +702,8 @@ def stats_text(pr: Project) -> str:
 For the closing picture write {pr.root / 'stats.tsv'}, one line per number: value, tab, label in the language of the film
 and in the right form for that number. 3 to 5 numbers that tell something about this trip are best; the value km is
 filled in by itself. The credits of music.tsv stand below by themselves; a line
-'credit', tab, text adds one more.
+'credit', tab, text adds one more. They are small there: more than two, or authors who ask to be named, are better read on
+a page of their own, the row 'credits' after stats, 6 to 10 s; its caption becomes the headline.
 Then add the row 'stats' to edl.tsv with 0 and 10 seconds; its caption (title|subtitle) becomes the headline."""
 
 
@@ -733,7 +803,7 @@ def card(trip: Trip, spec: str, n: int, fps: int, film: tuple[int, int], dst: pa
     rim = rim.reduce(S)
 
     def pictures():
-        for f, im in enumerate(frames(trip, spec, n, fps, size, u * 0.82)):
+        for f, im in enumerate(spot(trip, int(spec[4:]), n, fps, size, u * 0.82) if spec.startswith("pin=") else frames(trip, spec, n, fps, size, u * 0.82)):
             k = ease(f / fps / 0.5) * ease((dur - (f + 1) / fps) / 0.5)
             im = im.convert("RGBA")
             im.putalpha(mask)

@@ -254,6 +254,27 @@ class Rules(unittest.TestCase):
                     self.assertEqual(len(read_tsv(root / "sheets/best.tsv")), 1 + generous)
             self.assertNotIn("no choice yet", tf("look", root))  # too little material to say so
 
+    def test_private_pictures(self):
+        with tempfile.TemporaryDirectory() as t:
+            m, root = pathlib.Path(t, "m"), pathlib.Path(t, "p")
+            jpg(m / "0.jpg")
+            jpg(m / "1.jpg", date="2021:06:01 10:01:00")
+            tf("init", m, root)
+            self.assertIn("name no camera, perhaps screenshots, scans or from a messenger: 2: 1.jpg, 0.jpg", tf("scan", root))
+            tf("prep", root)
+            sees(root)
+            tf("look", root)
+            (root / "look/photo-01.tsv").write_text("1\tx\ty\tgood\t4\n2\ta passport\ty\tprivate\t4\n")
+            file = next(r["file"] for r in read_tsv(root / "sheets/index.tsv") if r["tile"] == "2")
+            out = tf("look", root)
+            self.assertIn(f"PRIVATE? Tell the user now, before anything else, and wait for the answer:\n  {file}: a passport", out)
+            self.assertNotIn(file, {r["file"] for r in read_tsv(root / "sheets/best.tsv")})
+            (root / "edl.tsv").write_text(HEAD + f"\n{file}\t0\t4\n", encoding="utf-8")
+            self.assertIn("logged as private (a passport)", tf("check", root, ok=False))
+            self.assertIn("not logged as private", tf("look", root, "--allow", "zzz.jpg", ok=False))
+            self.assertNotIn("PRIVATE?", tf("look", root, "--allow", file))
+            self.assertIn("film: 0:04.0", tf("check", root))
+
     def test_mistakes_in_the_log(self):
         with tempfile.TemporaryDirectory() as t:
             m, root = pathlib.Path(t, "m"), pathlib.Path(t, "p")

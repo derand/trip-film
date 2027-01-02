@@ -67,6 +67,7 @@ def parser() -> argparse.ArgumentParser:
     c = sub.add_parser("look", help="the shot log")
     c.add_argument("project")
     c.add_argument("--eyes", default="", metavar="NUMBER", help="the number you see on the test picture")
+    c.add_argument("--allow", nargs="+", default=[], metavar="FILE", help="the user wants this private picture in the film")
     for name, about in (("check", "check the edit list"), ("tidy", "delete rendered parts"),
                         ("stats", "numbers for the closing picture"), ("music", "music under the film")):
         sub.add_parser(name, help=about).add_argument("project")
@@ -160,10 +161,12 @@ def main() -> int:
         if a.cmd == "look":
             from tflib import look
             s = look.run(pr)
+            if a.allow:
+                look.allow(pr, a.allow)
             if first := look.eyes(pr, a.eyes):
                 print(first)
                 return 1 if a.eyes else 0
-            print(look.text(pr, s) + look.best(pr, s))
+            print(look.text(pr, s) + look.best(pr, s) + look.warning(pr, s))
             return 1 if s["wrong"] else 0
         if a.cmd == "places":
             from tflib import geo

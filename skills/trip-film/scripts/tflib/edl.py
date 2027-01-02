@@ -1,7 +1,8 @@
 """The edit list: edl.tsv in the project, one row per shot in film order, tab-separated, with a header line.
 
   clip        file, as in shots.tsv; or a map of places.tsv: map:all (the whole trip), map:2-7 (this part of it),
-              map:3 (a flight from the place before to place 3); or stats: the numbers of the trip, see 'tf.py stats'
+              map:3 (a flight from the place before to place 3); or stats: the numbers of the trip, see 'tf.py stats';
+              or credits: authors and licences in large letters, 6 to 10 s, the very last row
   start, end  seconds in the clip; for a photo or a map 0 and the seconds on screen (a map: 5 to 10,
               a flight to another region 9 or more)
   chapter     name of the chapter; a new name starts a new chapter
@@ -17,6 +18,7 @@
               horizon=0.1,0.52|0.9,0.58   panorama: points on the horizon (0..1 of width and height), which becomes
                                     straight and level; find and try them with 'tf.py horizon'
               map=3                 a small map in the corner: the way to place 3, for the first shot there (6 s or longer)
+              pin=3                 a small map that only shows where place 3 is, together with the caption: no way is drawn
               collage=b.jpg|c.jpg   photo: one or two more photos (as in shots.tsv) on the same screen
               split=0.6             collage of two: share of the first photo
               at=0.4,0.3,1.2        collage: what the first photo is cropped around, and how much closer
@@ -30,8 +32,9 @@ from .project import Project, TfError, read_tsv
 
 COLS = ["clip", "start", "end", "chapter", "note", "sound", "transition", "caption", "fx"]
 HEARD = 0.4  # a clip sound of this level is listened to, so a cut voice would be noticed
-CROSS_S, BLACK_S, CAPTION_S, CARD_S, CARD_LEAST_S = 1.0, 1.6, 5.0, 7.0, 4.0
+CROSS_S, BLACK_S, CAPTION_S, CARD_S, CARD_LEAST_S, PIN_LEAST_S = 1.0, 1.6, 5.0, 7.0, 4.0, 3.0
 PAUSE_S = 0.7  # between the end of a voice and the change to the next picture; less feels cut off
+PAGES = ("stats", "credits")  # their caption is the headline
 NEXT_VOICE_S = 3  # a voice so soon after the end may be the one that was wanted
 MAP_EVERY_S = 20  # a small map sooner after the map before is one too many
 WAY_SEEN = 0.25  # of the small map's height: a shorter way looks like two dots side by side
@@ -87,7 +90,7 @@ def xfade(name: str, seconds: float) -> str:
 
 
 def effects(text: str) -> dict:
-    out = {"turn": "", "speed": 1.0, "zoom": None, "collage": [], "split": 0.5, "at": None, "horizon": [], "map": ""}
+    out = {"turn": "", "speed": 1.0, "zoom": None, "collage": [], "split": 0.5, "at": None, "horizon": [], "map": "", "pin": ""}
 
     def point(v: str, third: float) -> tuple[float, float, float]:
         p = [float(x) for x in v.split(",")]
@@ -108,6 +111,8 @@ def effects(text: str) -> dict:
                 out["horizon"] = level.points(val)
             elif key == "map" and val:
                 out["map"] = val
+            elif key == "pin" and val.isdigit():
+                out["pin"] = val
             elif key == "at":
                 out["at"] = point(val, 1.0)
             elif key == "split" and 0.2 <= float(val) <= 0.8:
@@ -139,7 +144,9 @@ def one_row(pr: Project, n: int, raw: dict, media: dict, first: bool) -> tuple[d
     if r["sound"] is not None and not 0 <= r["sound"] <= 1:
         bad.append("sound must be between 0 and 1")
     drawn = r["clip"].startswith("map:")
-    for spec in filter(None, (r["clip"][4:].strip() if drawn else "", r["fx"]["map"])):
+    if r["fx"]["map"] and r["fx"]["pin"]:
+        bad.append("map and pin would stand in the same corner, take one of them")
+    for spec in filter(None, (r["clip"][4:].strip() if drawn else "", r["fx"]["map"], r["fx"]["pin"])):
         try:
             stops = geo.places(pr)
             maps.choose([s["place"] for s in stops], spec)
@@ -156,11 +163,19 @@ def one_row(pr: Project, n: int, raw: dict, media: dict, first: bool) -> tuple[d
                 bad.append(f"the caption font has no '{gone}' of stats.tsv; choose another one: tf.py set <project> font=<file>")
         except TfError as e:
             bad.append(str(e))
+    if r["clip"] == "credits":
+        drawn = True
+        try:
+            lines = maps.credits(pr)
+            if gone := caption.missing("".join(lines), pr.conf.get("font") or caption.BOLD):
+                bad.append(f"the caption font has no '{gone}' of the credits; choose another one: tf.py set <project> font=<file>")
+        except TfError as e:
+            bad.append(str(e))
     if drawn:
         if r["clip"] == "map:" or any(v for k, v in r["fx"].items() if k not in ("speed", "split")) or r["fx"]["speed"] != 1:
-            bad.append("a map row is map:all, map:3 or map:2-5, and neither it nor stats takes fx")
+            bad.append("a map row is map:all, map:3 or map:2-5, and neither it nor stats nor credits takes fx")
         if r["end"] - r["start"] < 4:
-            bad.append("a map or stats row needs at least 4 s")
+            bad.append("a map, stats or credits row needs at least 4 s")
     for k, f in enumerate([] if drawn else [r["clip"], *r["fx"]["collage"]]):
         m = media.get(f)
         if pr.excluded(f):
@@ -234,6 +249,11 @@ def load(pr: Project) -> tuple[list[dict], list[str], list[str]]:
                 if r["kind"] == "photo" or overlap(a, z) > 0.5:
                     remarks.append(f"row {n}: {f} is also in row {q}")
             used.setdefault(f, []).append((r["start"], r["end"], n))
+        secret = [s for f in [r["clip"], *r["fx"]["collage"]] for s in logged.get(f, []) if s["quality"] == "private" and f not in pr.conf.get("allowed", [])
+                  and (s["kind"] == "photo" or overlap(float(s["from"]), float(s["to"])) > 0)]
+        if secret:
+            bad.append(f"row {n}: {secret[0]['file']} was logged as private ({secret[0]['what']}): take something else; only if the user wants it "
+                       f"in the film: tf look <project> --allow '{secret[0]['file']}'")
         weak = next((s for s in logged.get(r["clip"], []) if s["quality"] != "good" and
                      (r["kind"] == "photo" or overlap(float(s["from"]), float(s["to"])) > 0.5)), None)
         if r["transition"] == "dissolve":
@@ -260,6 +280,8 @@ def load(pr: Project) -> tuple[list[dict], list[str], list[str]]:
             bad.append(f"row {r['row']} ({r['clip']}): {r['frames'] / fps:.1f} s is too short for its transitions ({need / fps:.1f} s)")
         if r["fx"]["map"] and r["frames"] - need < CARD_LEAST_S * fps:
             bad.append(f"row {r['row']} ({r['clip']}): too short for its small map, it needs {(need / fps) + CARD_LEAST_S:.1f} s")
+        if r["fx"]["pin"] and r["frames"] - need < PIN_LEAST_S * fps:
+            bad.append(f"row {r['row']} ({r['clip']}): too short for its pin, it needs {(need / fps) + PIN_LEAST_S:.1f} s")
         r["at"] = at - r["cross"]  # when the row starts in the film, in frames
         at = r["at"] + r["frames"]
         if "last_voice" in r:
@@ -267,6 +289,9 @@ def load(pr: Project) -> tuple[list[dict], list[str], list[str]]:
             if r["end"] - fade < z + PAUSE_S - 0.05:
                 what = "ends inside a voice" if r["end"] < z else "changes to the next picture too soon after a voice"
                 remarks.append(f"row {r['row']}: {what} ({a:g}-{z:g} s); end at {z + PAUSE_S + fade:.1f} or later, or before {a:g}")
+    page = any(r["clip"] == "credits" for r in rows)
+    if not bad and not page and any(r["clip"] == "stats" for r in rows) and len(maps.credits(pr)) > 3:
+        remarks.append("more than three credits are hard to read on the closing picture: give them a row of their own, 'credits', after stats")
     if not bad:
         remarks += small_maps(pr, rows)
     return rows, bad, remarks

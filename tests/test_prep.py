@@ -226,6 +226,14 @@ class Rules(unittest.TestCase):
         self.assertEqual(d("1643060010668.jpeg"), "")
         self.assertEqual(d("IMG_20239904.jpg"), "")
 
+    def test_matroska_position(self):
+        from tflib import scan
+        with tempfile.TemporaryDirectory() as t:
+            p = pathlib.Path(t, "a.mkv")
+            clip(p, 1, ["creation_time=2021-06-01T11:00:00Z", "location=+59.19053+025.52730/"])
+            r = scan.video(p)
+            self.assertEqual((r["lat"], r["lon"], r["date"]), ("59.190530", "25.527300", "2021-06-01T11:00:00"))
+
     def test_doctor(self):
         s = json.loads(tf("doctor", "--json"))
         self.assertTrue(s["ready"], s)

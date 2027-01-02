@@ -4,7 +4,10 @@ look/<sheet>.tsv, one line per scene, tab-separated, no header:
   tiles    12 or 12-17 (tiles that follow each other); every tile of the sheet exactly once
   what     subjects, movement, light, weather; people without naming or judging them
   place    kind of place, and a name only when it is certain
-  quality  good, soft, dark, tilted, obstructed or duplicate (nearly the same as the line before)
+  quality  good, soft, dark, tilted, obstructed or duplicate (nearly the same as the line before); or private: it shows what
+           its owner may have put there by mistake: a passport, ticket, bank card, medical or other paper with a name, a
+           password, a screen with messages, an address at home, somebody undressed. Write only what kind of thing
+           it is, never the names and numbers on it
   score    1..5, how much it deserves a place in the film: 3 is a decent picture, 4 belongs in the film, 5 is one of the few
            best of the whole trip. Only about a quarter of everything gets 4 or 5; when all is good, nothing is chosen
 A line may span several photos when they show the same; then each photo gets that text.
@@ -23,7 +26,7 @@ from .project import Project, TfError, read_tsv, write_tsv
 TOP, TOP_PART, FEW_S = 4, 0.35, 300  # scores for the film; more than this part of the material is too much; too little to judge
 PIECES, PIECE_S, MANY = 4, 6.0, 108  # pictures of one shot on the sheets of the best, seconds between them; two full sheets
 PHOTO_S = 5.0  # a photo counts as so much material
-QUALITY = {"good", "soft", "dark", "tilted", "obstructed", "duplicate"}
+QUALITY = {"good", "soft", "dark", "tilted", "obstructed", "duplicate", "private"}
 COLS = ["shot", "file", "kind", "date", "from", "to", "what", "place", "quality", "score", "calm", "sound", "shape", "lat", "lon"]
 
 EYES = """First show that you can see pictures: open {picture} and run
@@ -160,6 +163,31 @@ def text(pr: Project, s: dict) -> str:
     return f"all {s['sheets']} sheets are logged: {s['shots']} shots in {pr.root / 'shots.tsv'}\nnext: write {pr.root / 'edl.tsv'}"
 
 
+def private(pr: Project, shots: list[dict]) -> list[dict]:
+    """Shots logged as private that the user has not allowed."""
+    return [s for s in shots if s["quality"] == "private" and s["file"] not in pr.conf.get("allowed", [])]
+
+
+def allow(pr: Project, files: list[str]) -> None:
+    known = {s["file"] for s in read_tsv(pr.root / "shots.tsv") if s["quality"] == "private"}
+    if wrong := [f for f in files if f not in known]:
+        raise TfError("not logged as private: " + ", ".join(wrong))
+    pr.conf["allowed"] = sorted({*pr.conf.get("allowed", []), *files})
+    pr.save()
+
+
+def warning(pr: Project, s: dict) -> str:
+    """What to tell the user about private pictures; empty when there are none."""
+    found = [] if s["todo"] or s["wrong"] else private(pr, read_tsv(pr.root / "shots.tsv"))
+    if not found:
+        return ""
+    names = list(dict.fromkeys(x["file"] for x in found))
+    return ("\nPRIVATE? Tell the user now, before anything else, and wait for the answer:\n"
+            + "\n".join(f"  {x['file']}" + (f" at {x['from']}-{x['to']} s" if x["kind"] == "video" else "") + f": {x['what']}" for x in found)
+            + "\nSay honestly that a small copy of these has already been shown to you. They stay out of the film. Only if the user wants one in it: "
+            f"tf look <project> --allow '{names[0]}'. Should it vanish from the project too: tf exclude (the sheets are then made again).")
+
+
 def moments(s: dict, most: int = PIECES) -> list[float]:
     """Seconds of a shot to show beside the other good ones: spread over its calm parts, if there are any."""
     a, z = float(s["from"]), float(s["to"])
@@ -186,7 +214,8 @@ def best(pr: Project, s: dict) -> str:
         return ""
     shots = read_tsv(pr.root / "shots.tsv")
     weight = lambda x: float(x["to"]) - float(x["from"]) if x["kind"] == "video" else PHOTO_S
-    top = [x for x in shots if int(x["score"]) >= TOP]
+    hidden = {x["shot"] for x in private(pr, shots)}
+    top = [x for x in shots if int(x["score"]) >= TOP and x["shot"] not in hidden]
     total = sum(map(weight, shots))
     part = sum(map(weight, top)) / total if total else 0
     if not top:

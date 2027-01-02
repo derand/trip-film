@@ -26,7 +26,7 @@ def moments(plan: list[dict], length: float) -> list[tuple[float, str]]:
     for r, a, z in zip(plan, at, at[1:] + [length]):
         name = f"row {r['row']}  {edl.stamp(a)}  {r['clip'].rsplit('/', 1)[-1]}"
         out.append((a + min(3.2, 0.6 * (z - a)), name))
-        if r["clip"].startswith("map:") or r["clip"] == "stats":
+        if r["clip"].startswith("map:") or r["clip"] in edl.PAGES:
             out.append((max(a, z - 1.5), name + "  (end)"))
     return out
 

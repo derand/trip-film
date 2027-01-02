@@ -22,6 +22,7 @@ from .project import Project, TfError, read_tsv
 VERSION = 3  # raise it when the result changes: finished music is kept in the cache
 SR, HOP, NFFT, OUT = 22050, 512, 2048, 48000  # the first three are for the analysis
 WINDOW = 8  # beats compared on each side of a cut
+WEAK = 0.8  # cuts of 0.89 and more were not noticed by a listener, one of 0.75 was
 SKIPS, SKIP = 8, 0.005  # at most so many bars of the beginning may be skipped; what each one costs
 LUFS = -14.5
 SEAM_S, EASE_S = 0.04, 3.0  # cross-fade at a cut; time in which a change of loudness there evens out
@@ -132,12 +133,13 @@ def cuts(a: dict, t0: float, lengths: dict[int, int], after: int = 0) -> list[tu
     return picked
 
 
-def jumps(a: dict, t0: float, target: float, seam: int, free: bool = True) -> tuple[float, list[tuple[int, int]] | None]:
+def jumps(a: dict, t0: float, target: float, seam: int, free: bool = True) -> tuple[float, list[tuple[int, int]] | None, float]:
     """Where to start, and beats to jump from and to, so that the track lasts target seconds, give or take half a bar.
     Music goes round in phrases of 4 or 8 bars, and only whole phrases can be taken out without a change of harmony;
-    with free, bars skipped at the beginning make up the rest. None: this track cannot be cut on its beats."""
+    with free, bars skipped at the beginning make up the rest. None: this track cannot be cut on its beats.
+    The last number says how well the worst of the cuts fits, 1 is best."""
     if not a["period"]:
-        return t0, None
+        return t0, None, 1.0
     bar, long = 4 * a["period"], a["to"] - t0
     bars, first = round((target - long) / bar), int(np.searchsorted(a["at"], t0 - 1e-3))
     begin = lambda skip: float(a["at"][first + 4 * skip]) if skip else t0
@@ -145,25 +147,25 @@ def jumps(a: dict, t0: float, target: float, seam: int, free: bool = True) -> tu
     if bars < 0:
         found = cuts(a, t0, {-bars - s: s for s in some if -bars - s > 0})
         if not found:
-            return t0, None
-        _, i, j, skip = found[min(seam, len(found)) - 1]
-        return begin(skip), [(i, j)]
+            return t0, None, 1.0
+        score, i, j, skip = found[min(seam, len(found)) - 1]
+        return begin(skip), [(i, j)], score
     if not bars:
-        return t0, []
+        return t0, [], 1.0
     if found := cuts(a, t0, {bars + s: s for s in some}):
-        _, i, j, skip = found[min(seam, len(found)) - 1]
-        return begin(skip), [(j, i)]
+        score, i, j, skip = found[min(seam, len(found)) - 1]
+        return begin(skip), [(j, i)], score
     for times in range(2, bars + 1):  # as few repeats as possible: long passages are noticed least
         q, more = divmod(bars, times)
         found = cuts(a, t0, {q + bool(more): 0})
         if not found:
             continue
-        _, i, j, _ = found[min(seam, len(found)) - 1]
+        score, i, j, _ = found[min(seam, len(found)) - 1]
         if not more:
-            return t0, [(j, i)] * times
+            return t0, [(j, i)] * times, score
         if rest := cuts(a, t0, {q: 0}, after=i + WINDOW):
-            return t0, [(j, i)] * more + [(rest[0][2], rest[0][1])] * (times - more)
-    return t0, None
+            return t0, [(j, i)] * more + [(rest[0][2], rest[0][1])] * (times - more), min(score, rest[0][0])
+    return t0, None, 1.0
 
 
 def onset(a: dict, some: range) -> float:
@@ -202,7 +204,7 @@ def fit(path: pathlib.Path, a: dict, start: str, target: float, seam: int) -> tu
     if t0 > a["to"] - 2:
         raise TfError(f"music.tsv: {path.name} is only {a['to']:.0f} s long, it cannot start at {start}")
     pcm48 = pcm(path, OUT, 2)
-    asked, (t0, todo) = t0, jumps(a, t0, target, seam, free=not start)
+    asked, (t0, todo, score) = t0, jumps(a, t0, target, seam, free=not start)
     whole, at = pcm48[sample(t0):sample(a["to"])], []
     did, out_s, silence = "whole", FADE_OUT, 0.0
     if todo:
@@ -221,6 +223,9 @@ def fit(path: pathlib.Path, a: dict, start: str, target: float, seam: int) -> tu
         late = f", starts {t0 - asked:.0f} s into the track" if t0 > asked else ""
         did = f"{bars[0]} bars left out" if todo[0][1] > todo[0][0] else f"{' + '.join(map(str, bars))} bars repeated"
         did += late
+        if score < WEAK:
+            did += (f"; WEAK JOIN, it will probably be heard: a track that does not fit this length. Without any cut it lasts "
+                    f"{a['to'] - asked:.0f} s here, and {target:.0f} s are needed: make the chapters that long, change to another track on the way, or take another one")
     elif todo is None:
         x, out_s = whole, LONG_FADE
         while len(x) < sample(target):  # no beat to work with: once more from the beginning, softly

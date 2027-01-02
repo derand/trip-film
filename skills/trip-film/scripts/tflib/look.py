@@ -5,18 +5,24 @@ look/<sheet>.tsv, one line per scene, tab-separated, no header:
   what     subjects, movement, light, weather; people without naming or judging them
   place    kind of place, and a name only when it is certain
   quality  good, soft, dark, tilted, obstructed or duplicate (nearly the same as the line before)
-  score    1..5, how much it deserves a place in the film
+  score    1..5, how much it deserves a place in the film: 3 is a decent picture, 4 belongs in the film, 5 is one of the few
+           best of the whole trip. Only about a quarter of everything gets 4 or 5; when all is good, nothing is chosen
 A line may span several photos when they show the same; then each photo gets that text.
 """
 import hashlib
+import pathlib
 import random
 import re
+import tempfile
 
 from PIL import Image, ImageDraw, ImageFont
 
-from . import caption, jobs, level
+from . import caption, ff, jobs, level, sheets
 from .project import Project, TfError, read_tsv, write_tsv
 
+TOP, TOP_PART, FEW_S = 4, 0.35, 300  # scores for the film; more than this part of the material is too much; too little to judge
+PIECES, PIECE_S, MANY = 4, 6.0, 108  # pictures of one shot on the sheets of the best, seconds between them; two full sheets
+PHOTO_S = 5.0  # a photo counts as so much material
 QUALITY = {"good", "soft", "dark", "tilted", "obstructed", "duplicate"}
 COLS = ["shot", "file", "kind", "date", "from", "to", "what", "place", "quality", "score", "calm", "sound", "shape", "lat", "lon"]
 
@@ -152,3 +158,64 @@ def text(pr: Project, s: dict) -> str:
         return (f"{s['sheets'] - len(s['todo'])} of {s['sheets']} sheets done. Next: look at {pr.sheets / n} and write "
                 f"{pr.root / 'look' / (n.rsplit('.', 1)[0] + '.tsv')}\n" + __doc__.split("\n\n", 1)[1])
     return f"all {s['sheets']} sheets are logged: {s['shots']} shots in {pr.root / 'shots.tsv'}\nnext: write {pr.root / 'edl.tsv'}"
+
+
+def moments(s: dict, most: int = PIECES) -> list[float]:
+    """Seconds of a shot to show beside the other good ones: spread over its calm parts, if there are any."""
+    a, z = float(s["from"]), float(s["to"])
+    if s["kind"] != "video":
+        return [0.0]
+    spans = [(max(a, x), min(z, y)) for x, y in (map(float, c.split("-")) for c in s["calm"].split())]
+    spans = [(x, y) for x, y in spans if y - x >= 2] or [(a, z)]
+    long = sum(y - x for x, y in spans)
+    n, out = min(most, max(1, round(long / PIECE_S))), []
+    for k in range(n):
+        t = long * (k + 0.5) / n
+        for x, y in spans:
+            if t <= y - x:
+                out.append(round(x + t, 1))
+                break
+            t -= y - x
+    return out
+
+
+def best(pr: Project, s: dict) -> str:
+    """Sheets with only the best shots side by side, and what to do with them; empty while the log is not complete.
+    On the first sheets every flight is looked at by itself, and then any of its seconds is as good as the next."""
+    if s["todo"] or s["wrong"]:
+        return ""
+    shots = read_tsv(pr.root / "shots.tsv")
+    weight = lambda x: float(x["to"]) - float(x["from"]) if x["kind"] == "video" else PHOTO_S
+    top = [x for x in shots if int(x["score"]) >= TOP]
+    total = sum(map(weight, shots))
+    part = sum(map(weight, top)) / total if total else 0
+    if not top:
+        return ""
+    for most in range(PIECES, 0, -1):
+        want = [{"file": x["file"], "second": f"{t:g}", "shot": x["shot"], "score": x["score"]} for x in top for t in moments(x, most)]
+        if len(want) <= MANY:
+            break
+    index = pr.sheets / "best.tsv"
+    if read_tsv(index) != want:
+        for old in pr.sheets.glob("best-*.jpg"):
+            old.unlink()
+        sheet = sheets.Sheet(pr.sheets, "best", 6, 9, [])
+        with tempfile.TemporaryDirectory() as t:
+            for w, x in [(w, x) for x in top for w in want if w["shot"] == x["shot"]]:
+                src, tmp = pr.jpg(x["file"]), pathlib.Path(t, "one.png")
+                if x["kind"] == "video":
+                    ff.ffmpeg("-y", "-ss", w["second"], "-i", str(pr.mp4(x["file"])), "-frames:v", "1", str(tmp))
+                    src = tmp
+                with Image.open(src) as im:
+                    im.draft("RGB", (sheet.w * 2, sheet.h * 2))
+                    im = im.convert("RGB")
+                im.thumbnail((sheet.w, sheet.h))
+                sheet.add(im, x, float(w["second"]))
+        sheet.flush()
+        write_tsv(index, ["file", "second", "shot", "score"], want)
+    names = ", ".join(str(p) for p in sorted(pr.sheets.glob("best-*.jpg")))
+    out = f"\nbefore that, compare the best with each other ({TOP} and {TOP + 1} points, file and time under each picture): {names}"
+    if part > TOP_PART and total >= FEW_S:
+        out += (f"\n{part:.0%} of the material has {TOP} or {TOP + 1} points. That is no choice yet: about a quarter should. Of pictures that "
+                f"look alike keep the best one, give the others 3 in {pr.root / 'look'} (a long shot can be split into several lines), and run look again")
+    return out + "\nOf each place take the strongest pictures here, and the seconds around them, not just any second of a good shot."

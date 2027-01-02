@@ -68,8 +68,11 @@ videos and where a voice is heard. Then repeat
 `tf look <project>`: it names the next sheet and the file to write, and explains the format. At first it shows
 a number in a picture, to make sure that you can see. Try it: the tool that reads
 files usually opens pictures too. **If you still cannot see it, stop and say so**: the user needs another model, and a film put
-together without seeing anything is worth nothing. Never write about a picture you have not seen. Look at **every** sheet yourself with your image tool. Each one is saved, so a break costs nothing. Be honest: score 5 is rare, and the second
-of two similar shots is a `duplicate`. The result is `shots.tsv`.
+together without seeing anything is worth nothing. Never write about a picture you have not seen. Look at **every** sheet yourself with your image tool. Each one is saved, so a break costs nothing. Be strict: only
+about a quarter of everything deserves 4 or 5, and the second of two similar shots is a `duplicate`. The result is `shots.tsv`.
+
+After the last sheet `tf look` makes sheets with only the best shots side by side. Look at them too: there you choose what
+goes into the film and from which seconds.
 
 ### 3. Agree on the story
 

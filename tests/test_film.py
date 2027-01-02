@@ -31,7 +31,7 @@ def write_log(root: pathlib.Path) -> None:
         by.setdefault(r["sheet"], {}).setdefault(r["file"], []).append(int(r["tile"]))
     for sheet, files in by.items():
         (root / "look" / sheet.replace(".jpg", ".tsv")).write_text(
-            "".join(f"{min(t)}-{max(t)}\ta scene\tbeach\tgood\t3\n" for t in files.values()), encoding="utf-8")
+            "".join(f"{min(t)}-{max(t)}\ta scene\tbeach\tgood\t{4 if f == 'phone/tall.mp4' else 3}\n" for f, t in files.items()), encoding="utf-8")
 
 
 def sees(root: pathlib.Path) -> None:
@@ -74,6 +74,10 @@ class Film(unittest.TestCase):
     def test_log(self):
         self.assertIn("Next: look at", self.first_look)
         self.assertIn("all ", self.looked)
+        self.assertIn("compare the best", self.looked)
+        good = [s for s in read_tsv(self.root / "shots.tsv") if int(s["score"]) >= 4]
+        self.assertEqual({r["file"] for r in read_tsv(self.root / "sheets/best.tsv")}, {s["file"] for s in good})
+        self.assertTrue((self.root / "sheets/best-01.jpg").is_file())
         shots = {s["file"]: s for s in read_tsv(self.root / "shots.tsv")}
         self.assertEqual(shots["phone/tall.mp4"]["shape"], "upright")
         self.assertEqual(shots["phone/pano.jpg"]["shape"], "panorama")
@@ -226,6 +230,29 @@ class Rules(unittest.TestCase):
             self.assertIn("0 of 1 sheets", tf("look", root, "--eyes", "5 4 3 2 1"))
             self.assertIn("0 of 1 sheets", tf("look", root))
             self.assertIn("no shot log", tf("check", root))
+
+    def test_best_moments(self):
+        shot = {"kind": "video", "from": "10", "to": "70", "calm": ""}
+        self.assertEqual(look.moments(shot), [17.5, 32.5, 47.5, 62.5])
+        self.assertEqual(look.moments(shot | {"calm": "5-22 60-61 64-90"}), [13.0, 19.0, 67.0])
+        self.assertEqual(look.moments({"kind": "photo", "from": "0", "to": "0", "calm": ""}), [0.0])
+
+    def test_generous_log(self):
+        with tempfile.TemporaryDirectory() as t:
+            m, root = pathlib.Path(t, "m"), pathlib.Path(t, "p")
+            jpg(m / "0.jpg")
+            jpg(m / "1.jpg", date="2021:06:01 10:01:00")
+            tf("init", m, root)
+            tf("prep", root)
+            sees(root)
+            tf("look", root)
+            with mock.patch.object(look, "FEW_S", 0):
+                for score, generous in ((4, True), (3, False)):
+                    (root / "look/photo-01.tsv").write_text(f"1\tx\ty\tgood\t4\n2\tx\ty\tgood\t{score}\n")
+                    pr = Project.open(str(root))
+                    self.assertEqual("no choice yet" in look.best(pr, look.run(pr)), generous or 0.5 > look.TOP_PART)
+                    self.assertEqual(len(read_tsv(root / "sheets/best.tsv")), 1 + generous)
+            self.assertNotIn("no choice yet", tf("look", root))  # too little material to say so
 
     def test_mistakes_in_the_log(self):
         with tempfile.TemporaryDirectory() as t:

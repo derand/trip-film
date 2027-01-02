@@ -163,7 +163,7 @@ def main() -> int:
             if first := look.eyes(pr, a.eyes):
                 print(first)
                 return 1 if a.eyes else 0
-            print(look.text(pr, s))
+            print(look.text(pr, s) + look.best(pr, s))
             return 1 if s["wrong"] else 0
         if a.cmd == "places":
             from tflib import geo

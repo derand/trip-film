@@ -31,6 +31,7 @@ from .project import Project, TfError, read_tsv
 COLS = ["clip", "start", "end", "chapter", "note", "sound", "transition", "caption", "fx"]
 HEARD = 0.4  # a clip sound of this level is listened to, so a cut voice would be noticed
 CROSS_S, BLACK_S, CAPTION_S, CARD_S, CARD_LEAST_S = 1.0, 1.6, 5.0, 7.0, 4.0
+PAUSE_S = 0.7  # between the end of a voice and the change to the next picture; less feels cut off
 NEXT_VOICE_S = 3  # a voice so soon after the end may be the one that was wanted
 MAP_EVERY_S = 20  # a small map sooner after the map before is one too many
 WAY_SEEN = 0.25  # of the small map's height: a shorter way looks like two dots side by side
@@ -244,9 +245,9 @@ def load(pr: Project) -> tuple[list[dict], list[str], list[str]]:
             if s["what"] == "voice":
                 if a + 0.1 < r["start"] < z - 0.1:
                     remarks.append(f"row {n}: starts inside a voice ({a:g}-{z:g} s); start before {a:g} or after {z:g}")
-                if a + 0.1 < r["end"] < z + 0.3:
-                    remarks.append(f"row {n}: ends inside a voice ({a:g}-{z:g} s); end before {a:g} or about {z + 0.8:.1f}, the cross-fade needs room too")
-                elif 0 <= a - r["end"] <= NEXT_VOICE_S:
+                if a + 0.1 < r["end"]:
+                    r["last_voice"] = (a, z)
+                if 0 <= a - r["end"] <= NEXT_VOICE_S:
                     remarks.append(f"row {n}: one more voice at {a:g}-{z:g} s, just after the end; look at the picture there: which one is meant?")
             elif s["what"] == "loud" and overlap(a, z) > 0.1:
                 remarks.append(f"row {n}: something loud at {a:g}-{z:g} s (wind, a shout, a knock?)")
@@ -261,9 +262,19 @@ def load(pr: Project) -> tuple[list[dict], list[str], list[str]]:
             bad.append(f"row {r['row']} ({r['clip']}): too short for its small map, it needs {(need / fps) + CARD_LEAST_S:.1f} s")
         r["at"] = at - r["cross"]  # when the row starts in the film, in frames
         at = r["at"] + r["frames"]
+        if "last_voice" in r:
+            (a, z), fade = r["last_voice"], fading(r, after, fps)
+            if r["end"] - fade < z + PAUSE_S - 0.05:
+                what = "ends inside a voice" if r["end"] < z else "changes to the next picture too soon after a voice"
+                remarks.append(f"row {r['row']}: {what} ({a:g}-{z:g} s); end at {z + PAUSE_S + fade:.1f} or later, or before {a:g}")
     if not bad:
         remarks += small_maps(pr, rows)
     return rows, bad, remarks
+
+
+def fading(r: dict, after: dict | None, fps: int) -> float:
+    """Seconds of the clip that are already mixed with the next row."""
+    return after["cross"] / fps * r["fx"]["speed"] if after else 0.0
 
 
 def small_maps(pr: Project, rows: list[dict]) -> list[str]:

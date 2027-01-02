@@ -94,6 +94,18 @@ class Fitting(unittest.TestCase):
                 roots.append(int(np.argmax([heard[list(c)].sum() for c in CHORDS])))
             self.assertEqual({(b - a) % 4 for a, b in zip(roots, roots[1:])}, {1}, roots)
 
+    def test_weak_join(self):
+        self.assertNotIn("WEAK", self.fit(82 + 8 * 2.4)[2])
+        p = self.path.with_name("other.wav")
+        x = music.pcm(self.path, SR, 2)
+        t = np.arange(len(x)) / SR
+        rising = np.sin(2 * np.pi * (200 * t + 6 * t ** 2))[:, None] * 0.3 * (0.2 + t / t[-1])[:, None]  # never the same again
+        subprocess.run([ff.tool("ffmpeg"), "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-", str(p)],
+                       input=(x * 0.5 + rising).astype("<f4").tobytes(), check=True)
+        _, at, did = music.fit(p, music.analyse(p), "", 60, 1)
+        self.assertIn("WEAK JOIN", did)
+        self.assertIn("without any cut", did.lower())
+
     def test_no_beat(self):
         p = self.path.with_name("tone.wav")
         ff.ffmpeg("-f", "lavfi", "-i", "sine=f=300:r=48000:d=6", str(p))

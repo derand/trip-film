@@ -28,7 +28,8 @@ The first row starts with the film. `end` takes the last part of a track: good f
 `credit`, in the language of the film; it appears on the closing picture.
 
 With a plan, the same command says where the tracks were cut. Cuts keep the beat and the harmony as far as that can be
-calculated, and only the user can hear the result: ask them to listen to these times in the draft. If a cut is heard, try
+calculated, and only the user can hear the result: ask them to listen to these times in the draft. Does it say
+`WEAK JOIN`? Then do not show the draft yet, this track will not do for this length: follow the advice there. If a cut is heard, try
 another `seam` (2, 3 …), a `start` some seconds later, or a slightly longer or shorter chapter. If the mood is wrong, change
 the track.
 

@@ -48,15 +48,16 @@ stats	0	10	End			black	Madeira|May 2023
   otherwise the viewer takes the two for one place. A small map is not needed for that, see [maps.md](maps.md).
 - People make it *their* film. Find everybody who was along, show them in several places, and choose pictures they
   would like of themselves.
-- A film is good because of what is left out. Take scores 4 and 5 first, 3 only to tell the story. Too long? Remove
+- A film is good because of what is left out. Take scores 4 and 5 first, 3 only to tell the story,
+  and of a long shot the seconds that won on the sheets `best-NN`. Too long? Remove
   whole shots, not a second everywhere.
 - The column `calm` of `shots.tsv` names the steady seconds of a video: stay inside them. A lively moment (an animal, a wave,
   a laugh) may break this rule and keep its own sound.
 - The column `sound` names seconds with a `voice`, something `loud` or `wind`. You cannot hear, and no words are
   recognised, so it is a hint: a voice (also an animal or music) often marks the best seconds of a handheld clip. Look at
   the pictures there. The user speaks of a moment ("the goat I say hello to")? Find it yourself and do not ask for the second:
-  compare every voice of that clip with the picture at that second, and say which one you took. Where a row keeps its sound, begin before the phrase and end a second after it; `check` warns
-  about a cut voice. Do not keep the sound of wind or of a sudden loud moment. Ask the user to listen to these rows: what
+  compare every voice of that clip with the picture at that second, and say which one you took. Where a row keeps its sound, begin before the phrase. After its last word the picture stays for
+  0.7 s or more, and only then the change begins, so the row ends about 2 s after the voice; `check` counts it and warns. Do not keep the sound of wind or of a sudden loud moment. Ask the user to listen to these rows: what
   was said may be private or unpleasant.
 
 ## Rhythm

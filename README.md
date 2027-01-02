@@ -22,7 +22,7 @@ Say this to your agent:
 
 By hand: copy `skills/trip-film` to `~/.claude/skills/` (Claude Code) or `~/.agents/skills/` (Codex, Cursor, OpenCode).
 The skill needs ffmpeg 7 and two Python packages, or Docker; the agent explains both ways and installs nothing without
-your yes. The model must be able to look at pictures.
+your yes. The model must be able to look at pictures; the skill tests that before it starts.
 
 Then ask for a film. Good to say at once: the folder, how long the film should be, who was there, and what nobody may see.
 You will be asked about the story and the music, get a small draft, and can change it as often as you like:

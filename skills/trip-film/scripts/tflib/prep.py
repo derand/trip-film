@@ -118,7 +118,8 @@ def run(pr: Project, jobs: int = 0) -> int:
         print(f"calm spans: {len(vids)}", flush=True)
         out, strips = [], []
         with ProcessPoolExecutor(jobs or min(cores, 6)) as ex:
-            for file, spans, strip, err in ex.map(one_calm, [(r["file"], mp4(r)) for r in vids]):
+            for k, (file, spans, strip, err) in enumerate(ex.map(one_calm, [(r["file"], mp4(r)) for r in vids]), 1):
+                pool.tick(k, len(vids))
                 if err:  # the video itself is usable, only the hint is missing
                     print(f"  no calm spans for {file}: {err}", flush=True)
                 strips.append({"file": file, "motion": strip})
@@ -132,7 +133,8 @@ def run(pr: Project, jobs: int = 0) -> int:
         print(f"voices, wind and loud moments: {len(vids)}", flush=True)
         out = []
         with ProcessPoolExecutor(jobs or min(cores, 6)) as ex:
-            for file, found, err in ex.map(one_sound, [(r["file"], mp4(r)) for r in vids]):
+            for k, (file, found, err) in enumerate(ex.map(one_sound, [(r["file"], mp4(r)) for r in vids]), 1):
+                pool.tick(k, len(vids))
                 if err:
                     print(f"  could not listen to {file}: {err}", flush=True)
                 out += [dict(zip(SOUND_COLS, (file, f"{a:.1f}", f"{z:.1f}", what))) for a, z, what in found]

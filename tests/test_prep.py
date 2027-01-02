@@ -182,6 +182,24 @@ class Memory(unittest.TestCase):
         self.assertEqual(sorted(calls), ["a.jpg", "a.jpg", "b.jpg"])
 
 
+class Busy(unittest.TestCase):
+    def test_only_one_at_a_time(self):
+        from tflib import jobs
+        with tempfile.TemporaryDirectory() as t:
+            m, root = pathlib.Path(t, "m"), pathlib.Path(t, "p")
+            jpg(m / "a.jpg", date="2021:06:01 10:00:00")
+            tf("init", m, root)
+            pr = Project.open(str(root))
+            self.assertEqual(jobs.running(pr), "")
+            with jobs.alone(pr, "prep"):
+                self.assertIn("still at work in this project: prep, since", tf("prep", root, ok=False))
+                self.assertIn("next: wait", tf("status", root))
+                self.assertIn("wait for: prep", tf("look", root, ok=False))
+            self.assertEqual(jobs.running(pr), "")
+            tf("prep", root)
+            self.assertNotIn("next: wait", tf("status", root))
+
+
 class Rules(unittest.TestCase):
     def test_project_place(self):
         with tempfile.TemporaryDirectory() as t:

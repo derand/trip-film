@@ -456,12 +456,28 @@ def route(pr: Project) -> dict:
     return out
 
 
+def astray(rows: list[dict]) -> set[int]:
+    """Indexes of single files far off the way between their neighbours, and too soon for somebody who was really there."""
+    at, out = [(float(r["lat"]), float(r["lon"])) for r in rows], set()
+    for i in range(1, len(rows) - 1):
+        a, b, r = km(at[i - 1], at[i]), km(at[i], at[i + 1]), rows[i]
+        if str(r.get("files")) != "1" or min(a, b) < 2 or min(a, b) < 2 * km(at[i - 1], at[i + 1]):
+            continue
+        if not (r.get("from") and rows[i - 1].get("to") and rows[i + 1].get("from")):
+            continue
+        if max(a / (hours(rows[i - 1]["to"], r["from"]) + 0.02), b / (hours(r["from"], rows[i + 1]["from"]) + 0.02)) > 40:
+            out.add(i)
+    return out
+
+
 def text(pr: Project, rows: list[dict]) -> str:
-    out = []
+    out, lost = [], astray(rows)
     for i, r in enumerate(rows):
         gap = ""
         if i and (d := km((float(rows[i - 1]["lat"]), float(rows[i - 1]["lon"])), (float(r["lat"]), float(r["lon"])))) > FAR:
             gap = f"  <- {d:.0f} km from the last one: a flight?"
+        if i in lost:
+            gap += "  <- far off the way for one file and quickly back: a wrong position? Look at the picture, ask the user"
         out.append(f"{r['place']:>3}  {(r.get('from') or '')[:16]:16}  {r.get('files') or '':>4} files  {float(r['lat']):8.3f} "
                    f"{float(r['lon']):8.3f}  {r.get('name') or '-'}{'  (hidden)' if r.get('hide') else ''}{gap}")
     return "\n".join(out) + (

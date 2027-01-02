@@ -8,13 +8,50 @@ look/<sheet>.tsv, one line per scene, tab-separated, no header:
   score    1..5, how much it deserves a place in the film
 A line may span several photos when they show the same; then each photo gets that text.
 """
+import hashlib
+import random
 import re
 
-from . import level
+from PIL import Image, ImageDraw, ImageFont
+
+from . import caption, jobs, level
 from .project import Project, TfError, read_tsv, write_tsv
 
 QUALITY = {"good", "soft", "dark", "tilted", "obstructed", "duplicate"}
 COLS = ["shot", "file", "kind", "date", "from", "to", "what", "place", "quality", "score", "calm", "sound", "shape", "lat", "lon"]
+
+EYES = """First show that you can see pictures: open {picture} with your image tool, and run
+  tf look <project> --eyes <the number on it>
+Does the tool say that this model takes no images, or is there no number to see? Then stop here and tell the user: with this
+model, or the way it is connected, you cannot see their pictures, so the film needs another one that can. Do not try other ways
+to find out the number, and never describe a picture you have not seen."""
+
+
+def eyes(pr: Project, said: str = "") -> str:
+    """What the agent must do before the shot log; empty once it has read a number from a picture. A model without eyes
+    otherwise invents the whole log, and nobody notices before the film is there."""
+    picture, known = pr.sheets / "eyes.png", pr.conf.get("eyes", "")
+    if known == "ok" or (pr.root / "shots.tsv").is_file():
+        return ""
+    right = bool(said) and known == mark(pr, re.sub(r"\D", "", said))
+    if right:
+        pr.conf["eyes"] = "ok"
+        picture.unlink(missing_ok=True)
+    elif said or not known or not picture.is_file():
+        n = str(random.SystemRandom().randint(10000, 99999))
+        im = Image.effect_noise((720, 300), 60).convert("RGB")
+        ImageDraw.Draw(im).text((360, 150), " ".join(n), font=ImageFont.truetype(caption.BOLD, 110), fill=(255, 190, 40),
+                                anchor="mm", stroke_width=5, stroke_fill=(20, 20, 20))
+        im.save(picture)
+        pr.conf["eyes"] = mark(pr, n)
+    else:
+        return EYES.format(picture=picture)
+    pr.save()
+    return "" if right else ("That is not the number; there is a new one now.\n" if said else "") + EYES.format(picture=picture)
+
+
+def mark(pr: Project, number: str) -> str:
+    return hashlib.sha256(f"{pr.root.name} {number}".encode()).hexdigest()
 
 
 def tiles(text: str) -> list[int]:
@@ -61,7 +98,8 @@ def read(pr: Project, sheet: str, index: dict[int, dict]) -> tuple[list[dict], l
 def run(pr: Project) -> dict:
     idx = read_tsv(pr.sheets / "index.tsv")
     if not idx:
-        raise TfError("no contact sheets yet, run prep first")
+        at_work = jobs.running(pr)
+        raise TfError(f"no contact sheets yet, wait for: {at_work}" if at_work else "no contact sheets yet, run prep first")
     sheets: dict[str, dict[int, dict]] = {}
     for r in idx:
         sheets.setdefault(r["sheet"], {})[int(r["tile"])] = r

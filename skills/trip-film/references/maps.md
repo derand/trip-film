@@ -7,7 +7,8 @@ make the film without maps.
    on the map: short, in the spelling used there. Compare with what `shots.tsv` says about the same hours. Coordinates
    help, but do not guess a small place: ask. Phones sometimes keep the position
    of the last place (palms in a winter town): if the picture says otherwise, ask. Delete stops that are only a photo from
-   the road. Ten names are plenty.
+   the road. Ten names are plenty. A place the film shows
+   and names stays on the map: a way that looks untidy is mended with `how`, not by taking places away.
 2. **Homes.** The first and the last stop are often somebody's home. Show them to the user and write `yes` into the
    column `hide`, or put the position of the town centre there instead.
 3. **How they moved.** Ask when the places are close together (a walk or a ride of a few kilometres) or the user speaks of

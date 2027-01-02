@@ -54,7 +54,8 @@ stats	0	10	End			black	Madeira|May 2023
   a laugh) may break this rule and keep its own sound.
 - The column `sound` names seconds with a `voice`, something `loud` or `wind`. You cannot hear, and no words are
   recognised, so it is a hint: a voice (also an animal or music) often marks the best seconds of a handheld clip. Look at
-  the pictures there. Where a row keeps its sound, begin before the phrase and end a second after it; `check` warns
+  the pictures there. The user speaks of a moment ("the goat I say hello to")? Find it yourself and do not ask for the second:
+  compare every voice of that clip with the picture at that second, and say which one you took. Where a row keeps its sound, begin before the phrase and end a second after it; `check` warns
   about a cut voice. Do not keep the sound of wind or of a sudden loud moment. Ask the user to listen to these rows: what
   was said may be private or unpleasant.
 
@@ -65,8 +66,8 @@ stats	0	10	End			black	Madeira|May 2023
 - Never two nearly equal pictures in a row or in one collage. A photo and a video of the same view: take the better one.
 - Mix near and far, still and moving.
 - Two upright photos make a good collage; one alone stands between blurred edges.
-- Cross-fade is the normal case, `black` only for a new chapter, special transitions two or three times in a film when
-  the place changes.
+- Cross-fade (an empty `transition`) is the normal case; `dissolve` is something else, it falls into grains. Use
+  `black` only for a new chapter, special transitions two or three times in a film when the place changes.
 - A panorama with a slanting or wavy horizon: `tf horizon <project> <photo>` makes a picture with a ruler. Read some points
   off the horizon, run it again with them, and use them when the line is straight.
 

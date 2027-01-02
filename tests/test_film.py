@@ -6,13 +6,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_prep import clip, jpg, tf  # noqa: E402  (sets the path to the skill too)
-from tflib import caption, edl, ff, film, level, shots, sound, verify  # noqa: E402
+from tflib import caption, edl, ff, film, level, look, shots, sound, verify  # noqa: E402
 from tflib.project import Project, read_tsv  # noqa: E402
 
 HEAD = "\t".join(edl.COLS)
@@ -33,6 +34,12 @@ def write_log(root: pathlib.Path) -> None:
             "".join(f"{min(t)}-{max(t)}\ta scene\tbeach\tgood\t3\n" for t in files.values()), encoding="utf-8")
 
 
+def sees(root: pathlib.Path) -> None:
+    pr = Project.open(str(root))
+    pr.conf["eyes"] = "ok"
+    pr.save()
+
+
 class Film(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -49,6 +56,7 @@ class Film(unittest.TestCase):
         clip(base / "music.m4a", 40)
         tf("init", m, cls.root, "--title", "Test")
         tf("prep", cls.root)
+        sees(cls.root)
         cls.first_look = tf("look", cls.root)
         write_log(cls.root)
         cls.looked = tf("look", cls.root)
@@ -196,6 +204,24 @@ class Colours(unittest.TestCase):
 
 
 class Rules(unittest.TestCase):
+    def test_eyes(self):
+        with tempfile.TemporaryDirectory() as t:
+            m, root = pathlib.Path(t, "m"), pathlib.Path(t, "p")
+            jpg(m / "0.jpg")
+            tf("init", m, root)
+            tf("prep", root)
+            self.assertIn("eyes.png", tf("look", root))
+            self.assertIn("not the number", tf("look", root, "--eyes", "12", ok=False))
+            (root / "sheets/eyes.png").unlink()
+            with mock.patch.object(look.random, "SystemRandom", lambda: mock.Mock(randint=lambda a, b: 54321)):
+                self.assertIn("eyes.png", look.eyes(Project.open(str(root))))
+            self.assertNotIn("54321", (root / "project.json").read_text())
+            before = (root / "sheets/eyes.png").read_bytes()
+            self.assertIn("eyes.png", look.eyes(Project.open(str(root))))  # asked again: the same picture
+            self.assertEqual(before, (root / "sheets/eyes.png").read_bytes())
+            self.assertIn("0 of 1 sheets", tf("look", root, "--eyes", "5 4 3 2 1"))
+            self.assertIn("0 of 1 sheets", tf("look", root))
+
     def test_mistakes_in_the_log(self):
         with tempfile.TemporaryDirectory() as t:
             m, root = pathlib.Path(t, "m"), pathlib.Path(t, "p")
@@ -203,6 +229,7 @@ class Rules(unittest.TestCase):
                 jpg(m / f"{i}.jpg", date=f"2021:06:01 10:0{i}:00")
             tf("init", m, root)
             tf("prep", root)
+            sees(root)
             tf("look", root)
             log = root / "look/photo-01.tsv"
             log.write_text("1-2\tx\ty\tgood\t3\n2\tx\ty\tnice\t9\n7\tx\ty\tgood\t1\n3\tonly three\n")

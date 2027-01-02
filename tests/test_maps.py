@@ -54,6 +54,17 @@ class Places(unittest.TestCase):
         write_tsv(self.pr.root / "places.tsv", geo.COLS, rows)
         self.assertEqual(geo.find(self.pr)[1]["name"], "Island")  # names stay
 
+    def test_position_astray(self):
+        """One photo 6 km off a walk and back six minutes later is asked about; a slow trip there and back is not."""
+        walk = lambda back: [("2021-06-01T11:30:00", 46.10, 30.10), ("2021-06-01T12:27:00", 46.10, 30.02),  # noqa: E731
+                             (f"2021-06-01T{back}:00", 46.115, 30.10), ("2021-06-01T15:00:00", 46.13, 30.10)]
+        for back, lost in (("12:33", {1}), ("13:30", set())):
+            with tempfile.TemporaryDirectory() as t:
+                pr = project(pathlib.Path(t).resolve(), walk(back))
+                rows = geo.find(pr)
+                self.assertEqual(geo.astray(rows), lost)
+                self.assertEqual("a wrong position?" in geo.text(pr, rows), bool(lost))
+
     def test_nothing_is_sent_without_consent(self):
         geo.find(self.pr)
         old, geo.fetch = geo.fetch, lambda q: self.fail("asked the server")

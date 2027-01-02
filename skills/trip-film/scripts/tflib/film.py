@@ -226,7 +226,7 @@ def run(pr: Project, final: bool, only: str = "", size: str = "", music: str = "
                 r["wav"] = None
 
     part = rows[first:last + 1]
-    stop(jobs.each("shots", part, workers, shot), [label(r) for r in part])
+    stop(jobs.each("shots", part, workers, shot, after=3), [label(r) for r in part])  # the pieces take about three times as long
 
     # 2. the captions
     f0 = rows[first]["at"] + (rows[first]["cross"] if first else 0)

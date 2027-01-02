@@ -1,4 +1,5 @@
 """Where the project stands, read from the files the steps leave behind."""
+from . import jobs
 from .project import Project, TfError, read_tsv
 
 
@@ -11,7 +12,10 @@ def of(pr: Project) -> dict:
     s |= {"excluded": pr.conf["exclude"], "files": len(ok), "failed": sorted(failed)}
     done = {"scan": bool(rows), "prep": bool(ok) and ok - failed == {r["file"] for r in index}, "look": False, "edl": False,
             "draft": False, "final": False}
-    s["steps"] = done
+    s["steps"], s["running"] = done, jobs.running(pr)
+    if s["running"]:
+        s["next"] = f"wait, this is still at work: {s['running']}"
+        return s
     if not done["scan"]:
         s["next"] = "scan"
         return s

@@ -31,6 +31,7 @@ from .project import Project, TfError, read_tsv
 COLS = ["clip", "start", "end", "chapter", "note", "sound", "transition", "caption", "fx"]
 HEARD = 0.4  # a clip sound of this level is listened to, so a cut voice would be noticed
 CROSS_S, BLACK_S, CAPTION_S, CARD_S, CARD_LEAST_S = 1.0, 1.6, 5.0, 7.0, 4.0
+NEXT_VOICE_S = 3  # a voice so soon after the end may be the one that was wanted
 MAP_EVERY_S = 20  # a small map sooner after the map before is one too many
 WAY_SEEN = 0.25  # of the small map's height: a shorter way looks like two dots side by side
 CARD_SHAPE = maps.CARD[0] / maps.CARD[1] * 16 / 9
@@ -230,6 +231,8 @@ def load(pr: Project) -> tuple[list[dict], list[str], list[str]]:
             used.setdefault(f, []).append((r["start"], r["end"], n))
         weak = next((s for s in logged.get(r["clip"], []) if s["quality"] != "good" and
                      (r["kind"] == "photo" or overlap(float(s["from"]), float(s["to"])) > 0.5)), None)
+        if r["transition"] == "dissolve":
+            remarks.append(f"row {n}: 'dissolve' breaks the picture into grains; a smooth cross-fade is an empty transition")
         if weak:
             remarks.append(f"row {n}: {r['clip']} was logged as {weak['quality']}")
         for s in heard.get(r["clip"], []) if r["kind"] == "video" and (r["sound"] or 0) >= HEARD else []:
@@ -239,6 +242,8 @@ def load(pr: Project) -> tuple[list[dict], list[str], list[str]]:
                     remarks.append(f"row {n}: starts inside a voice ({a:g}-{z:g} s); start before {a:g} or after {z:g}")
                 if a + 0.1 < r["end"] < z + 0.3:
                     remarks.append(f"row {n}: ends inside a voice ({a:g}-{z:g} s); end before {a:g} or about {z + 0.8:.1f}, the cross-fade needs room too")
+                elif 0 <= a - r["end"] <= NEXT_VOICE_S:
+                    remarks.append(f"row {n}: one more voice at {a:g}-{z:g} s, just after the end; look at the picture there: which one is meant?")
             elif s["what"] == "loud" and overlap(a, z) > 0.1:
                 remarks.append(f"row {n}: something loud at {a:g}-{z:g} s (wind, a shout, a knock?)")
     if not rows and not bad:

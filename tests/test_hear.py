@@ -86,7 +86,7 @@ class Hear(unittest.TestCase):
         write_tsv(pr.sound, ["file", "start", "end", "what"], [{"file": "v.mp4", "start": 2, "end": 3, "what": "voice"},
                                                               {"file": "v.mp4", "start": 4.5, "end": 5, "what": "loud"}])
         for start, end, level, says in ((0, 2.5, 0.8, ["ends inside"]), (2.5, 4.2, 0.8, ["starts inside"]), (1, 4, 0.8, []),
-                                        (0, 2.5, "", []), (3.5, 6, 0.8, ["something loud"])):
+                                        (0, 2.5, "", []), (0, 1.5, 0.8, ["one more voice"]), (3.5, 6, 0.8, ["something loud"])):
             (root / "edl.tsv").write_text("\t".join(edl.COLS) + f"\nv.mp4\t{start}\t{end}\t\t\t{level}\t\t\t\n", encoding="utf-8")
             said = [r for r in edl.load(pr)[2] if "voice" in r or "loud" in r]
             self.assertEqual([s in r for s, r in zip(says, said)], [True] * len(said), (start, end, said))

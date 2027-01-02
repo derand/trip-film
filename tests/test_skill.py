@@ -4,9 +4,9 @@ import re
 import tempfile
 import unittest
 
-from test_film import HEAD, ROWS, write_log
+from test_film import HEAD, ROWS, sees, write_log
 from test_prep import clip, jpg, tf
-from tflib import edl, film, music, review
+from tflib import edl, film, jobs, music, review
 from tflib.project import TfError
 
 SKILL = pathlib.Path(__file__).resolve().parents[1] / "skills/trip-film"
@@ -71,6 +71,7 @@ class Review(unittest.TestCase):
             jpg(m / "phone/pano.jpg", (4000, 900), "2021:06:02 08:00:00", color=(90, 160, 160))
             tf("init", m, root)
             tf("prep", root)
+            sees(root)
             tf("look", root)
             write_log(root)
             tf("look", root)
@@ -85,6 +86,13 @@ class Review(unittest.TestCase):
             self.assertNotIn("row 4", near)
             self.assertTrue((root / "look/draft-01-at-1.jpg").is_file())
             self.assertIn("only 0:18.0 long", tf("review", root, "--at", "9:00", ok=False))
+
+    def test_time_left(self):
+        self.assertEqual(jobs.left_text(10, 5, 60), "")  # too early to say
+        self.assertEqual(jobs.left_text(60, 10, 60), ", roughly 5 min left")
+        self.assertEqual(jobs.left_text(60, 3, 30, after=3), ", roughly 39 min left")
+        self.assertEqual(jobs.left_text(600, 30, 30, after=3), ", roughly 30 min left")
+        self.assertEqual(jobs.left_text(600, 60, 60), "")
 
     def test_times(self):
         self.assertEqual(review.seconds("1:02.5"), 62.5)

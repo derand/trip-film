@@ -64,7 +64,10 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("project")
     c.add_argument("--jobs", type=int, default=0, help="files at a time; default: about half of the processor")
 
-    for name, about in (("look", "the shot log"), ("check", "check the edit list"), ("tidy", "delete rendered parts"),
+    c = sub.add_parser("look", help="the shot log")
+    c.add_argument("project")
+    c.add_argument("--eyes", default="", metavar="NUMBER", help="the number you see on the test picture")
+    for name, about in (("check", "check the edit list"), ("tidy", "delete rendered parts"),
                         ("stats", "numbers for the closing picture"), ("music", "music under the film")):
         sub.add_parser(name, help=about).add_argument("project")
     c = sub.add_parser("places", help="the stops of the trip")
@@ -131,7 +134,9 @@ def main() -> int:
             return 0
         pr = Project.open(a.project)
         if a.cmd == "exclude":
-            pr.exclude(a.patterns, a.remove)
+            from tflib import jobs
+            with jobs.alone(pr, "exclude"):
+                pr.exclude(a.patterns, a.remove)
             print("\n".join(pr.conf["exclude"]) or "nothing is excluded")
             return 0
         if a.cmd == "status":
@@ -147,13 +152,17 @@ def main() -> int:
             print(json.dumps(s, ensure_ascii=False, indent=1) if a.json else scan.text(s))
             return 0
         if a.cmd == "prep":
-            from tflib import prep
-            return prep.run(pr, a.jobs)
+            from tflib import jobs, prep
+            with jobs.alone(pr, "prep"):
+                return prep.run(pr, a.jobs)
         if a.cmd == "set":
             pr.change(a.pairs)
         if a.cmd == "look":
             from tflib import look
             s = look.run(pr)
+            if first := look.eyes(pr, a.eyes):
+                print(first)
+                return 1 if a.eyes else 0
             print(look.text(pr, s))
             return 1 if s["wrong"] else 0
         if a.cmd == "places":
@@ -186,8 +195,9 @@ def main() -> int:
             print(edl.report(pr, rows, bad, remarks))
             return 1 if bad else 0
         if a.cmd == "render":
-            from tflib import film
-            return film.run(pr, a.final, a.only, a.size, a.music, a.music_level, a.jobs)
+            from tflib import film, jobs
+            with jobs.alone(pr, "render --final" if a.final else "render"):
+                return film.run(pr, a.final, a.only, a.size, a.music, a.music_level, a.jobs)
         if a.cmd == "review":
             from tflib import review
             print(review.run(pr, a.file, a.at))
@@ -196,8 +206,9 @@ def main() -> int:
             from tflib import verify
             return verify.run(pr, a.file, a.json)
         if a.cmd == "tidy":
-            from tflib import film
-            print(f"{film.tidy(pr):.1f} GB freed")
+            from tflib import film, jobs
+            with jobs.alone(pr, "tidy"):
+                print(f"{film.tidy(pr):.1f} GB freed")
         return 0
     except TfError as e:
         print(f"error: {e}", file=sys.stderr)

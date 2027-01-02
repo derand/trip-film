@@ -73,6 +73,7 @@ class Sheet:
                    f"{short(row['file'], 16)} {tail}", fill=(235, 235, 235), font=self.font)
             self.index.append({"sheet": name, "tile": k + 1, "file": row["file"], "second": f"{second:g}", "date": row["date"]})
         page.save(self.out / name, quality=90)
+        print(f"  {name}", flush=True)
         self.tiles = []
 
 

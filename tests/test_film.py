@@ -184,7 +184,7 @@ class Colours(unittest.TestCase):
                                   "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
             p = np.frombuffer(raw, np.uint8).reshape(-1, 10000, 3).mean(1)
             for i in (40, 100):  # inside the video, inside the photo
-                self.assertLess(np.abs(p[i] - (0x40, 0x80, 0xC0)).max(), 6, (i, p[i]))
+                self.assertLess(np.abs(p[i] - (0x40, 0x80, 0xC0)).max(), 8, (i, p[i]))  # rounding gives up to 6 on ARM, a wrong range 13 and more
             self.assertLess(np.abs(p[40] - p[100]).max(), 4, (p[40], p[100]))
 
     def test_table_gives_the_colours_of_the_filters(self):

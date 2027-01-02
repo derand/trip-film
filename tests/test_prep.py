@@ -178,7 +178,7 @@ class Memory(unittest.TestCase):
             m = pathlib.Path(t, "m")
             jpg(m / "a.jpg", date="2021:06:01 10:00:00")
             jpg(m / "b.jpg", date="2021:06:01 11:00:00")
-            self.assertEqual(prep.run(Project.create(str(m), t + "/p", "", "en", 0)), 0)
+            self.assertEqual(prep.run(Project.create(str(m), t + "/p", "", "en", 0), 2), 0)  # 2: one worker has no "alone" to fall back to
         self.assertEqual(sorted(calls), ["a.jpg", "a.jpg", "b.jpg"])
 
 
